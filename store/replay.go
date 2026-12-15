@@ -344,6 +344,9 @@ type TranscriptTurn struct {
 	Turn, Agent, AgentID string
 	Model                string // the model its last model call asked for
 	Prompt, Reply        string
+	Origin               event.Origin // who started the turn, from turn.started
+	Delivered            []string     // recorded session messages delivered while this turn ran
+	DeliveredCut         bool         // some delivered text did not fit
 	// PromptCut and ReplyCut say the text was cut to TranscriptTextMax.
 	PromptCut, ReplyCut bool
 	// Ran is the turn's run when it ran no model (Ran.NoModel), as TurnRan
@@ -353,6 +356,10 @@ type TranscriptTurn struct {
 
 // TranscriptTextMax bounds each prompt and reply Transcript reads, in bytes.
 const TranscriptTextMax = 16 << 10
+
+// transcriptDeliveredMax bounds the extra text sent alongside a turn in the
+// runner's transcript read.
+const transcriptDeliveredMax = 8 << 10
 
 // TranscriptTurns bounds how many turns Transcript reads: the newest turns
 // that ran a model, and apart from them the newest that ran none, so command
@@ -385,7 +392,7 @@ func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 			FROM t LEFT JOIN events q ON q.seq = t.last_call
 		)
 		SELECT s.turn, COALESCE(json_extract(s.data, '$.agent'), ''), COALESCE(json_extract(s.data, '$.agent_id'), ''),
-			COALESCE(json_extract(q.data, '$.model'), ''),
+			COALESCE(json_extract(q.data, '$.model'), ''), COALESCE(json_extract(s.data, '$.origin'), '{}'),
 			substr(CAST(COALESCE(json_extract(s.data, '$.text'), '') AS BLOB), 1, ?3),
 			length(CAST(COALESCE(json_extract(s.data, '$.text'), '') AS BLOB)),
 			substr(CAST(COALESCE(json_extract(r.data, '$.text'), '') AS BLOB), 1, ?3),
@@ -401,10 +408,13 @@ func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 	var out []TranscriptTurn
 	for rows.Next() {
 		var t TranscriptTurn
-		var prompt, reply []byte
+		var prompt, reply, origin []byte
 		var promptLen, replyLen int64
-		if err := rows.Scan(&t.Turn, &t.Agent, &t.AgentID, &t.Model, &prompt, &promptLen, &reply, &replyLen); err != nil {
+		if err := rows.Scan(&t.Turn, &t.Agent, &t.AgentID, &t.Model, &origin, &prompt, &promptLen, &reply, &replyLen); err != nil {
 			return nil, fmt.Errorf("store: read a transcript: %w", err)
+		}
+		if err := json.Unmarshal(origin, &t.Origin); err != nil {
+			return nil, fmt.Errorf("store: read a transcript's turn origin: %w", err)
 		}
 		t.Prompt, t.PromptCut = cutText(prompt, promptLen)
 		t.Reply, t.ReplyCut = cutText(reply, replyLen)
@@ -414,8 +424,29 @@ func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 		return nil, fmt.Errorf("store: read a transcript: %w", err)
 	}
 	for i := range out {
-		if out[i].Ran, err = s.TurnRan(session, out[i].Turn); err != nil {
+		t := &out[i]
+		if t.Ran, err = s.TurnRan(session, t.Turn); err != nil {
 			return nil, err
+		}
+		if t.Ran.NoModel {
+			continue
+		}
+		notes, err := s.TurnNotes(session, t.Turn)
+		if err != nil {
+			return nil, err
+		}
+		room := transcriptDeliveredMax
+		for _, note := range notes {
+			text := strings.TrimSpace(note.Text)
+			if note.Message == "" || text == "" {
+				continue
+			}
+			if len(text) > room {
+				t.DeliveredCut = true
+				break
+			}
+			t.Delivered = append(t.Delivered, text)
+			room -= len(text)
 		}
 	}
 	return out, nil
