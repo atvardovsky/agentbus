@@ -248,10 +248,17 @@ func addSteer(tx *sql.Tx, team, session, turn, id string, spec Spec, links Links
 	if !ok || h.Info().Replay == "" || h.Info().NoModel {
 		return SteerNotSupported, nil
 	}
-	text, ok := noteText(spec.Prompt)
+	prompt := spec.Prompt
+	if result := links.ResultOf; result != nil && result.ReplyTo != "" {
+		// The result's request ID is control-generated. Keep the 2 KiB limit
+		// on the same text that counted before the ID was shown.
+		prompt = strings.Replace(prompt, "\n"+resultReplyHeader(result.ReplyTo), "\n", 1)
+	}
+	_, ok = noteText(prompt)
 	if !ok {
 		return SteerTooLong, nil
 	}
+	text := strings.TrimSpace(spec.Prompt)
 	waiting, err := waitingNotes(tx, team, session)
 	if err != nil {
 		return "", err

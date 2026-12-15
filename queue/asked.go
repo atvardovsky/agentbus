@@ -478,6 +478,9 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	if s := resultSession(j); s != "" {
 		fmt.Fprintf(&b, "Session: %s\n", s)
 	}
+	if id := j.Answering(); id != "" {
+		b.WriteString(resultReplyHeader(id))
+	}
 	if r.Folder != "" {
 		fmt.Fprintf(&b, "Folder: %s\n", short(r.Folder))
 	}
@@ -512,6 +515,8 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	}
 	return out
 }
+
+func resultReplyHeader(id ids.MessageID) string { return "In reply to: " + string(id) + "\n" }
 
 // short is s on one line, at most MaxResultLine bytes.
 func short(s string) string {

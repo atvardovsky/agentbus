@@ -104,22 +104,55 @@ func TestDeliveryRepliesToTheAsk(t *testing.T) {
 		t.Fatal(err)
 	}
 	links := asked(parent.Session, parent.Turn, parent.Session, 1)
-	child, err := askTurn(q, links, "")
-	if err != nil {
-		t.Fatal(err)
+	var children []Job
+	for range 2 {
+		child, err := askTurn(q, links, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		children = append(children, child)
 	}
-	did, why, err := q.deliverResult(DefaultTeam, "on_1", parent.Session, Maker{Session: parent.Session, Turn: parent.Turn}, child, nil, nil, nil, nil, nil)
-	if err != nil || why != "" || did == "" {
-		t.Fatalf("deliver: %q %q %v", did, why, err)
+	if children[0].Session == children[1].Session {
+		t.Fatal("the asks should get separate sessions")
 	}
-	d, err := q.Get(DefaultTeam, did)
-	if err != nil {
-		t.Fatal(err)
+	for _, i := range []int{1, 0} {
+		child := children[i]
+		did, why, err := q.deliverResult(DefaultTeam, "on_1", parent.Session, Maker{Session: parent.Session, Turn: parent.Turn}, child, nil, nil, nil, nil, nil)
+		if err != nil || why != "" || did == "" {
+			t.Fatalf("deliver: %q %q %v", did, why, err)
+		}
+		d, err := q.Get(DefaultTeam, did)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.Links.ResultOf == nil || d.Links.ResultOf.ReplyTo != child.Links.Message || child.Links.Message == "" {
+			t.Fatalf("the delivery replies to %+v, want the ask %q", d.Links.ResultOf, child.Links.Message)
+		}
+		line := "Session: " + child.Session + "\nIn reply to: " + string(child.Links.Message) + "\n"
+		if !strings.Contains(d.Spec.Prompt, line) || strings.Contains(d.Spec.Prompt, string(children[1-i].Links.Message)) {
+			t.Fatalf("the delivery should name only ask %q after its session: %s", child.Links.Message, d.Spec.Prompt)
+		}
+		if d.Links.Message == "" || d.Links.Message == child.Links.Message || d.Links.Message == parent.Links.Message {
+			t.Fatalf("the delivery's own message %q", d.Links.Message)
+		}
 	}
-	if d.Links.ResultOf == nil || d.Links.ResultOf.ReplyTo != child.Links.Message || child.Links.Message == "" {
-		t.Fatalf("the delivery replies to %+v, want the ask %q", d.Links.ResultOf, child.Links.Message)
+	if strings.Contains(ResultPrompt(Job{Kind: KindTurn}, nil, "old reply", nil), "In reply to:") {
+		t.Fatal("a result with no request ID should have no correlation line")
 	}
-	if d.Links.Message == "" || d.Links.Message == child.Links.Message || d.Links.Message == parent.Links.Message {
-		t.Fatalf("the delivery's own message %q", d.Links.Message)
+}
+
+func TestResultCorrelationPreservesSteeringLimit(t *testing.T) {
+	q, _ := open(t)
+	a, _, _ := running(t, q)
+	const ask = ids.MessageID("m_0000000000000001")
+	text := "Session: child\n"
+	text += resultReplyHeader(ask) + strings.Repeat("x", MaxNote-len(text))
+	links := Links{ResultOf: &ResultOf{Kind: KindTurn, ReplyTo: ask}}
+	result := message(t, q, a.Session, steerSpec("", text), links)
+	if result.Links.Steer != SteerOffered {
+		t.Fatalf("result at the steering limit: %q, want %q", result.Links.Steer, SteerOffered)
+	}
+	if ordinary := message(t, q, a.Session, steerSpec("", text), Links{}); ordinary.Links.Steer != SteerTooLong {
+		t.Fatalf("ordinary message above the limit: %q, want %q", ordinary.Links.Steer, SteerTooLong)
 	}
 }
