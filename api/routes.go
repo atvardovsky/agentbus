@@ -92,6 +92,7 @@ type reply struct {
 	body    any    // a zero value of the JSON type; nil means Error
 	stream  bool   // text/event-stream
 	raw     bool   // application/json of any shape, sent as stored
+	binary  bool   // application/octet-stream
 	empty   bool   // no body, such as a 204
 	example string // for a stream: what it sends, so the docs show a sample
 }
@@ -339,6 +340,14 @@ var routes = slices.Concat([]route{
 		at:        atTurn,
 		wrappable: true,
 		serve:     (*API).turnChanges},
+	{method: "GET", path: "/api/v0/turns/{id}/artifact", op: "turnArtifact", action: run.ActRead,
+		idDoc: turnIDDoc, tag: "Turns", summary: "Read a recorded artifact",
+		doc: "Returns a supported media or draw.io file by its exact path in this turn's recorded changes. Only added or modified files kept in the blob store are returned, up to 24 MiB. A turn token may read an artifact only for a turn it may read, as for the changes route.",
+		query: []param{{name: "session", doc: turnSessionDoc},
+			{name: "path", doc: "Exact path as listed by this turn's changes route.", required: true}},
+		replies: []reply{{status: 200, doc: "The recorded file.", binary: true}, badRequest,
+			fail(404, "No such recorded artifact."), fail(413, "The recorded artifact is too large to preview."), storeFailed},
+		at: atTurn, serve: (*API).turnArtifact},
 	{method: "GET", path: "/api/v0/turns/{id}/calls", op: "turnCalls", action: run.ActRead,
 		idDoc:   turnIDDoc,
 		tag:     "Turns",

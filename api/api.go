@@ -119,6 +119,8 @@ type Config struct {
 	// Jobs serves the runner protocol (api/jobs.go), and closes a session's
 	// copy: package jobs. Nil answers the runner protocol 404.
 	Jobs *jobs.Server
+	// Artifacts reads files already recorded by completed turns, by their hash.
+	Artifacts blobs.Source
 	// RunnerTokens says what the turn token of a runner's turn may do,
 	// while its attempt is current and the turn's child runs: control minted
 	// it (jobs.Server.TurnGrant). Nil: no turn token is taken here.

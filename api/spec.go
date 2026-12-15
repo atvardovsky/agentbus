@@ -674,6 +674,9 @@ func describe(runner bool) (*openapi3.T, error) {
 				// Any JSON value: the bytes as stored, never re-encoded.
 				resp = &openapi3.ResponseRef{Value: openapi3.NewResponse().WithDescription(r.doc).
 					WithContent(openapi3.NewContentWithJSONSchema(&openapi3.Schema{}))}
+			case r.binary:
+				content := openapi3.NewContentWithSchema(&openapi3.Schema{Type: &openapi3.Types{"string"}, Format: "binary"}, []string{"application/octet-stream"})
+				resp = &openapi3.ResponseRef{Value: openapi3.NewResponse().WithDescription(r.doc).WithContent(content)}
 			case r.empty:
 				resp = &openapi3.ResponseRef{Value: openapi3.NewResponse().WithDescription(r.doc)}
 			case r.body == nil && !(rt.versioned && r.status == http.StatusServiceUnavailable):
@@ -743,7 +746,7 @@ func replyKey(status int, doc string) string { return strconv.Itoa(status) + " "
 
 // errorOnly says r is an error reply described by its words alone, which
 // describe may share between operations.
-func (r reply) errorOnly() bool { return r.body == nil && !r.stream && !r.raw && !r.empty }
+func (r reply) errorOnly() bool { return r.body == nil && !r.stream && !r.raw && !r.binary && !r.empty }
 
 // accessReply is a reply every route of a kind gives: the 403 for a wrong
 // Host or token, and the 401. name is its entry in components.responses.

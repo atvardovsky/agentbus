@@ -424,8 +424,9 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// to a machine, which start no turn. 91 with GET
 	// /api/v0/turns/{id}/processes (0.6.16): a processes job to the turn's
 	// machine, which starts no turn.
-	if len(ops) != 91 {
-		t.Errorf("%d endpoints, want 91: %v", len(ops), ops)
+	// 92 with GET /api/v0/turns/{id}/artifact, a read of a recorded file.
+	if len(ops) != 92 {
+		t.Errorf("%d endpoints, want 92: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",
