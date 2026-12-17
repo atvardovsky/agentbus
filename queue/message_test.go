@@ -105,8 +105,9 @@ func TestDeliveryRepliesToTheAsk(t *testing.T) {
 	}
 	links := asked(parent.Session, parent.Turn, parent.Session, 1)
 	var children []Job
-	for range 2 {
-		child, err := askTurn(q, links, "")
+	for _, prompt := range []string{"Check A", "Check B"} {
+		spec := Spec{Harness: "claude", AgentID: "ag_worker", Folder: "/x", Isolate: true, Prompt: prompt}
+		child, _, err := q.CreateTurnLinked(DefaultTeam, "", spec, links, testLimits, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,15 +129,15 @@ func TestDeliveryRepliesToTheAsk(t *testing.T) {
 		if d.Links.ResultOf == nil || d.Links.ResultOf.ReplyTo != child.Links.Message || child.Links.Message == "" {
 			t.Fatalf("the delivery replies to %+v, want the ask %q", d.Links.ResultOf, child.Links.Message)
 		}
-		line := "Session: " + child.Session + "\nIn reply to: " + string(child.Links.Message) + "\n"
-		if !strings.Contains(d.Spec.Prompt, line) || strings.Contains(d.Spec.Prompt, string(children[1-i].Links.Message)) {
+		line := "Session: " + child.Session + "\nIn reply to request: " + string(child.Links.Message) + "\n"
+		if strings.Count(d.Spec.Prompt, "\nIn reply to request: ") != 1 || !strings.Contains(d.Spec.Prompt, line) || strings.Contains(d.Spec.Prompt, string(children[1-i].Links.Message)) {
 			t.Fatalf("the delivery should name only ask %q after its session: %s", child.Links.Message, d.Spec.Prompt)
 		}
 		if d.Links.Message == "" || d.Links.Message == child.Links.Message || d.Links.Message == parent.Links.Message {
 			t.Fatalf("the delivery's own message %q", d.Links.Message)
 		}
 	}
-	if strings.Contains(ResultPrompt(Job{Kind: KindTurn}, nil, "old reply", nil), "In reply to:") {
+	if strings.Contains(ResultPrompt(Job{Kind: KindTurn}, nil, "old reply", nil), "In reply to request:") {
 		t.Fatal("a result with no request ID should have no correlation line")
 	}
 }
@@ -154,5 +155,19 @@ func TestResultCorrelationPreservesSteeringLimit(t *testing.T) {
 	}
 	if ordinary := message(t, q, a.Session, steerSpec("", text), Links{}); ordinary.Links.Steer != SteerTooLong {
 		t.Fatalf("ordinary message above the limit: %q, want %q", ordinary.Links.Steer, SteerTooLong)
+	}
+}
+
+func TestResultCorrelationLeavesCommandPromptsUnchanged(t *testing.T) {
+	const ask = ids.MessageID("m_0000000000000001")
+	for _, job := range []Job{
+		{Kind: KindExec, Spec: Spec{Command: "echo ready"}},
+		{Kind: KindTurn, Spec: Spec{Harness: "shell", Prompt: "echo ready"}},
+	} {
+		want := ResultPrompt(job, nil, "", nil)
+		job.Links.Answers = ask
+		if got := ResultPrompt(job, nil, "", nil); got != want || strings.Contains(got, "In reply to request:") {
+			t.Errorf("%s (%s) command prompt changed when a reply ID was present:\n%s", job.Kind, job.Spec.Harness, got)
+		}
 	}
 }
