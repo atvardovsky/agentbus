@@ -546,8 +546,11 @@ func fakeAgent() {
 	// API with its own token, as call_api sends it. "<status> <body>"
 	// goes to ABTEST_FAKE_POST_OUT. With ABTEST_FAKE_POST_SESSION, a file,
 	// its content replaces @session@ in the body: a session the test made
-	// after the runner started.
-	if p, b, ok := strings.Cut(os.Getenv("ABTEST_FAKE_POST"), " "); ok {
+	// after the runner started. With ABTEST_FAKE_POST_PROMPT set, only a
+	// turn whose prompt (the last argument) is that text posts.
+	if only := os.Getenv("ABTEST_FAKE_POST_PROMPT"); only != "" && (len(os.Args) < 2 || os.Args[len(os.Args)-1] != only) {
+		// not this turn
+	} else if p, b, ok := strings.Cut(os.Getenv("ABTEST_FAKE_POST"), " "); ok {
 		if f := os.Getenv("ABTEST_FAKE_POST_SESSION"); f != "" {
 			id, _ := os.ReadFile(f)
 			b = strings.ReplaceAll(b, "@session@", strings.TrimSpace(string(id)))

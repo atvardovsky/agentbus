@@ -148,8 +148,12 @@ type Config struct {
 	// StopWait bounds how long a runner waits for a stopped turn to end
 	// before it lets go of the job. Zero means one minute.
 	StopWait time.Duration
-	HTTP     *http.Client
-	Logf     func(format string, args ...any)
+	// LimitAfter times a turn's time limit (queue.Spec.TimeLimit): the
+	// channel it returns fires when the limit of d has run out. nil is the
+	// machine's clock. A test hands its own clock.
+	LimitAfter func(d time.Duration) <-chan time.Time
+	HTTP       *http.Client
+	Logf       func(format string, args ...any)
 }
 
 // ReasonRunnerStopped: the runner was shut down while the job ran, and
@@ -805,8 +809,6 @@ type attempt struct {
 	// whole: a later update_files answer gives every other. Lost with the
 	// runner, which then gives them again: never one not shown.
 	keptShown map[string]bool
-	// hinted says the turn was given its wall's hint (Refused): once a turn.
-	hinted bool
 
 	// The workspace, once known: its folder, and for a session's first job
 	// the workspace to record. In an isolated session, space is its copy and
@@ -2516,7 +2518,9 @@ func (r *Runner) follow(ctx context.Context, at *attempt, turn *run.Turn) {
 	cancelled, shutdown, timedOut := false, false, false
 	began := time.Now()
 	var limit <-chan time.Time // the turn's time limit, when it has one
-	if s := at.job.Spec.TimeLimit; s > 0 {
+	if s := at.job.Spec.TimeLimit; s > 0 && r.cfg.LimitAfter != nil {
+		limit = r.cfg.LimitAfter(time.Duration(s) * time.Second)
+	} else if s > 0 {
 		t := time.NewTimer(time.Duration(s) * time.Second)
 		defer t.Stop()
 		limit = t.C

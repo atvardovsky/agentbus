@@ -52,7 +52,7 @@ type TurnRequest struct {
 	Model   string      `json:"model,omitempty" doc:"Passed only as the value of --model, for this turn only. Absent: the session's agent's model, as it is when the turn is asked for; an agent with none runs on its harness's own default."`
 	// IdempotencyKey makes a retry safe: a client whose request timed out
 	// sends it again with the same key and gets the same turn.
-	TimeoutMinutes int    `json:"timeout_minutes,omitempty" doc:"The most minutes the turn may run, from 1 to 240. Past it the turn is stopped (SIGTERM, then SIGKILL after 5 seconds) and ends failed with reason timeout. Absent: no limit, or 30 for an agent with no model (shell)."`
+	TimeoutMinutes int    `json:"timeout_minutes,omitempty" doc:"The most minutes the turn may run, from 1 to 240. Past it the turn is stopped (SIGTERM, then SIGKILL after 5 seconds) and ends failed with reason timeout. Absent: for a turn a turn token sends, [limits] max_minutes_per_agent_turn of the settings (180 by default, 0 is off); 30 for an agent with no model (shell); no limit for a turn an API key sends (the person's)."`
 	IdempotencyKey string `json:"idempotency_key,omitempty" doc:"Optional, 1 to 128 characters of A-Z, a-z, 0-9 and . _ : -. A retry with the same key and the same fields starts nothing and answers for the turn the key first started, whichever of the person's API keys sends it: 202 with that turn, existing true, or, when that turn ended before it started, the answer that says why (the refusal it ended with, such as 400 for an agent whose program the runner lacks). The same key with other fields gets 409. A request refused before it was queued used no key."`
 	// delivery was a field here until 0.6.8; a body that sends it is 410
 	// (deliveryGone): an on over the session (POST /api/v0/ons) replaces it.
@@ -236,6 +236,14 @@ func (a *API) run(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, run.TurnRunning)
 			return
 		}
+	}
+	// Whoever asks hears (reportToAsker): the on is made before the turn is
+	// queued, so a turn that ends at once is not missed.
+	if err := a.reportToAsker(body.Session, who); writeRevoked(w, err) {
+		return
+	} else if err != nil {
+		a.internal(w)
+		return
 	}
 	// Never refused for a busy session: the job waits behind the session's turns
 	// that have not ended, as a delivered result does.

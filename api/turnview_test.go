@@ -308,7 +308,9 @@ func TestRunnerProtocolDescribedApart(t *testing.T) {
 
 // A turn runs until its job has ended: the record says finished as the agent
 // exits, and the turn still reads running until its runner reports its
-// changes. A stopped turn reads stopped at once.
+// changes. A stopped turn reads stopped at once, but one with a time limit
+// that no person stopped reads running until its job ends, since its limit
+// may have stopped it (#487).
 func TestTurnRunsUntilItsJobEnds(t *testing.T) {
 	t.Parallel()
 	a := &API{}
@@ -317,18 +319,22 @@ func TestTurnRunsUntilItsJobEnds(t *testing.T) {
 	for _, c := range []struct {
 		record   string
 		jobEnded *time.Time
+		limit    int64
+		stopped  bool
 		want     string
 	}{
-		{store.TurnCompleted, nil, queue.TurnWorking},
-		{store.TurnFailed, nil, queue.TurnWorking},
-		{store.TurnCanceled, nil, queue.TurnCanceled},
-		{store.TurnCompleted, &ended, store.TurnCompleted},
-		{store.TurnCanceled, &ended, store.TurnCanceled},
+		{store.TurnCompleted, nil, 0, false, queue.TurnWorking},
+		{store.TurnFailed, nil, 0, false, queue.TurnWorking},
+		{store.TurnCanceled, nil, 0, false, queue.TurnCanceled},
+		{store.TurnCompleted, &ended, 0, false, store.TurnCompleted},
+		{store.TurnCanceled, &ended, 0, false, store.TurnCanceled},
+		{store.TurnCanceled, nil, 60, false, queue.TurnWorking},
+		{store.TurnCanceled, nil, 60, true, queue.TurnCanceled},
 	} {
-		j := queue.Job{Kind: queue.KindTurn, Created: now, Ended: c.jobEnded}
+		j := queue.Job{Kind: queue.KindTurn, Created: now, Ended: c.jobEnded, Spec: queue.Spec{TimeLimit: c.limit}, CancelRequested: c.stopped}
 		v := a.view(store.Turn{ID: "t_1", State: c.record, Ended: &ended}, &j, nil)
 		if v.State != c.want || (v.State == queue.TurnWorking) != (v.Ended == nil) {
-			t.Errorf("record %s, job ended %v: state %s, ended %v; want %s", c.record, c.jobEnded != nil, v.State, v.Ended, c.want)
+			t.Errorf("record %s, job ended %v, limit %d, stopped %v: state %s, ended %v; want %s", c.record, c.jobEnded != nil, c.limit, c.stopped, v.State, v.Ended, c.want)
 		}
 	}
 }

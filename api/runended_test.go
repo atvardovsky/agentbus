@@ -92,7 +92,7 @@ func TestTurnReadsHowItsJobEnded(t *testing.T) {
 		checkFailedTurn(t, "changes_not_kept", why, queue.Result{ExitCode: ptr(0), State: store.TurnFailed, Error: why})
 	})
 	t.Run("timeout", func(t *testing.T) {
-		checkFailedTurn(t, queue.ReasonTimeout, "timeout", queue.Result{ExitCode: ptr(143), State: store.TurnCanceled, Stopped: true, TimedOut: true})
+		checkFailedTurn(t, queue.ReasonTimeout, "it ran past its time limit of 1 minute and was stopped", queue.Result{ExitCode: ptr(143), State: store.TurnCanceled, Stopped: true, TimedOut: true})
 	})
 }
 

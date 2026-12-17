@@ -527,9 +527,14 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 	// /api/v0/subscriptions/{id} again (his ruling, 2026-12-14, which
 	// replaced his 2026-12-03 call that kept it): the cockpit no longer shows
 	// the old token files, so nothing lists or removes them, and they stay on
-	// disk. 91 with GET /api/v0/turns/{id}/artifact, a recorded file read.
-	if len(ops) != 91 {
-		t.Errorf("%d endpoints, want 91: %v", len(ops), ops)
+	// disk. 89 with POST /api/v0/machine-actions and GET
+	// /api/v0/machine-actions/{id} in place of POST /api/v0/folders, POST
+	// /api/v0/folder-lists, POST /api/v0/folder-makes and GET
+	// /api/v0/folder-checks/{id}, and with GET /api/v0/runners/{id} (0.7.0):
+	// one route asks a machine to act, and starts no turn. 90 with GET
+	// /api/v0/turns/{id}/artifact, a recorded file read.
+	if len(ops) != 90 {
+		t.Errorf("%d endpoints, want 90: %v", len(ops), ops)
 	}
 	for _, want := range []string{"POST /api/v0/turns", "GET /api/v0/turns", "GET /api/v0/turns/{id}", "POST /api/v0/turns/{id}/stop",
 		"GET /api/v0/turns/{id}/diff", "GET /api/v0/workspaces/{id}/changes", "POST /api/v0/workspaces/{id}/apply",
@@ -539,9 +544,11 @@ func TestOneEndpointStartsEveryTurn(t *testing.T) {
 		}
 	}
 	// The per-turn apply and per-session changes routes moved to the workspace;
-	// the compaction routes went (0.6.11).
+	// the compaction routes went (0.6.11); the folder routes went into the
+	// machine actions route (0.7.0).
 	for _, gone := range []string{"POST /api/v0/turns/{id}/apply", "GET /api/v0/sessions/{id}/changes",
-		"GET /api/v0/settings/compaction", "PUT /api/v0/settings/compaction"} {
+		"GET /api/v0/settings/compaction", "PUT /api/v0/settings/compaction",
+		"POST /api/v0/folders", "POST /api/v0/folder-lists", "POST /api/v0/folder-makes", "GET /api/v0/folder-checks/{id}"} {
 		if slices.Contains(ops, gone) {
 			t.Errorf("%s is still in the description", gone)
 		}

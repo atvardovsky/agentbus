@@ -78,8 +78,11 @@ func (a *API) view(t store.Turn, j *queue.Job, held map[string]bool) Turn {
 	// moment later, once its runner has reported its changes. Until then the
 	// turn reads running, so a client that waits for an end can apply or
 	// review at once. A stopped turn reads stopped once its tree has ended,
-	// as the stop says.
-	if j.Ended == nil && v.State != queue.TurnSubmitted && v.State != queue.TurnCanceled {
+	// as the stop says; but one with a time limit that no person stopped
+	// may have been stopped by its limit, so it reads running until its job
+	// says how it ended, and never canceled on its way to failed (#487).
+	limitStop := j.Spec.TimeLimit > 0 && !j.CancelRequested
+	if j.Ended == nil && v.State != queue.TurnSubmitted && (v.State != queue.TurnCanceled || limitStop) {
 		v.State, v.Ended = queue.TurnWorking, nil
 	}
 	// Once its job has ended, how the turn ended is the job's: control
@@ -96,6 +99,11 @@ func (a *API) view(t store.Turn, j *queue.Job, held map[string]bool) Turn {
 				res, _ := queue.ReadResult(j.Result)
 				v.Error = firstNonEmpty(firstNonEmpty(res.Error, res.Refused), j.Reason)
 			}
+		}
+		// A turn its time limit ended says so, in fixed wording, whatever
+		// its agent said as it was stopped.
+		if j.State == queue.Failed && j.Reason == queue.ReasonTimeout {
+			v.State, v.Error = queue.TurnFailed, queue.TimedOutWhy(j.Spec.TimeLimit)
 		}
 	}
 	if j.Ended == nil {

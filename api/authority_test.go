@@ -396,7 +396,7 @@ var agentRefusals = map[string]string{
 	// Sessions and workspaces.
 	`API.createSession: turnWorkspaceRefused`:                                  limWhere,
 	`API.folderDirectWorkspace: turnWorkspaceRefused`:                          limWhere, // a direct workspace found, outside its reach
-	`API.folderPlace: agentPathRefused`:                                        limWhere, // a typed folder, as registerFolder
+	`API.folderPlace: agentPathRefused`:                                        limWhere, // a typed folder, as a folder.check
 	`agentLimits.home: "a turn token has no workspace to create a session in"`: limWhere,
 	`API.workspaceAuthority: msg`:                                              limPass,
 	// A key is made within its maker's policy: a Copy or Sandbox turn makes
@@ -411,8 +411,8 @@ var agentRefusals = map[string]string{
 	`API.workspaceAuthority: agentNoWorkspace`:    limWhere,
 	`API.workspaceAuthority: agentPathRefused`:    limWhere,
 	`API.homeFiles: homeRefused`:                  limWhere,
-	`API.registerFolder: agentPathRefused`:        limWhere,
-	`API.browse: agentPathRefused`:                limWhere, // a folder listed or made, as registerFolder
+	`API.startMachineAction: agentPathRefused`:    limWhere, // a machine acts only for a reach of the whole machine
+	`API.startMachineAction: c.limits.refusal()`:  limOwn,   // the kind's class, as the door refuses a route's
 	`API.createForkWorkspace: fromOutsideReach`:   limWhere,
 	`API.foldersOf: foldersOfOutside`:             limWhere, // start_agent: the folders of a workspace it may not read
 	`API.foldersOf: agentNoWorkspace`:             limWhere,

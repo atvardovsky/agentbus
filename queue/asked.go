@@ -474,7 +474,10 @@ func ResultPrompt(j Job, c *workspace.Changes, reply string, name func(id string
 	}
 	b.WriteString("\n")
 	state := TurnState(j.State)
-	if j.Reason != "" {
+	switch {
+	case j.Reason == ReasonTimeout:
+		state += " (" + TimedOutWhy(j.Spec.TimeLimit) + ")"
+	case j.Reason != "":
 		state += " (" + j.Reason + ")"
 	}
 	fmt.Fprintf(&b, "Turn: %s, %s\n", j.Turn, state)

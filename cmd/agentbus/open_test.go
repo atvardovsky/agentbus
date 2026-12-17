@@ -27,10 +27,7 @@ func fakeOpen(t *testing.T) (home string, codes *int) {
 	n := new(int)
 	var log sockLog
 	self := func(net.Conn) (int, error) { return os.Getuid(), nil }
-	packed := cockpitPacked
-	cockpitPacked = func() bool { return true }
-	t.Cleanup(func() { cockpitPacked = packed })
-	s, say := listenOpenSocket(home, self, func() string { *n++; return "http://127.0.0.1:1/?t=abc" }, log.logf)
+	s, say := listenOpenSocket(home, self, true, func() string { *n++; return "http://127.0.0.1:1/?t=abc" }, log.logf)
 	if say != "" {
 		t.Fatalf("no socket: %s", say)
 	}
@@ -56,12 +53,10 @@ func TestOpenAsksTheDataFoldersSocket(t *testing.T) {
 // so: it prints the code for the sign-in API, which still trades it for a
 // key, the way back in with every key revoked.
 func TestOpenWithNoCockpitPrintsTheCodeForTheAPI(t *testing.T) {
-	packed := cockpitPacked
-	cockpitPacked = func() bool { return false }
-	t.Cleanup(func() { cockpitPacked = packed })
+	t.Parallel()
 	home := shortHome(t)
 	svc := keysService(t, home)
-	if say := svc.listenOpen(home, kernelPeerUID); say != "" {
+	if say := svc.listenOpen(home, kernelPeerUID, false); say != "" {
 		t.Fatal(say)
 	}
 	code, out, errb := runOpenTest(home, nil)

@@ -1001,6 +1001,9 @@ type Runner struct {
 	// CapacitySet: Capacity is a value set on the row, not the machine's
 	// default.
 	CapacitySet bool `json:"-"`
+	// FolderSince is when each folder of the report first appeared in it,
+	// by reference, by control's clock.
+	FolderSince map[string]time.Time `json:"-"`
 }
 
 // AttemptEvent is one runner event of an attempt.
@@ -1137,6 +1140,9 @@ type Queue struct {
 	retry       RetryPolicy
 	retryLimits func() (Limits, error)
 	retryAgent  AgentOf
+	// turnLimit reads the time limit of a turn no person started
+	// (ReadTurnLimitWith, timelimit.go).
+	turnLimit TurnLimitReader
 }
 
 // By says who asked for a job, by the kind of token it came with (the
@@ -1577,16 +1583,16 @@ func (q *Queue) runner(where string, arg string) (Runner, error) {
 	return r, nil
 }
 
-const runnerCols = `id, team, name, labels, at_once, created, seen, caps, generation, reported, probe_ms, since, protocol, protocol_at`
+const runnerCols = `id, team, name, labels, at_once, created, seen, caps, generation, reported, probe_ms, since, protocol, protocol_at, folder_since`
 
 func scanRunner(s scanner) (Runner, error) {
 	var r Runner
 	var labels string
-	var caps, since sql.NullString
+	var caps, since, folderSince sql.NullString
 	var created, seen, probeMS int64
 	var reported, protocolAt, atOnce sql.NullInt64
 	if err := s.Scan(&r.ID, &r.Team, &r.Name, &labels, &atOnce, &created, &seen, &caps,
-		&r.Generation, &reported, &probeMS, &since, &r.Protocol, &protocolAt); err != nil {
+		&r.Generation, &reported, &probeMS, &since, &r.Protocol, &protocolAt, &folderSince); err != nil {
 		return r, err
 	}
 	if reported.Valid {
@@ -1597,6 +1603,7 @@ func scanRunner(s scanner) (Runner, error) {
 	}
 	r.ProbeEvery = time.Duration(probeMS) * time.Millisecond
 	r.Since = sinceOf(since)
+	r.FolderSince = sinceOf(folderSince)
 	_ = json.Unmarshal([]byte(labels), &r.Labels)
 	if caps.Valid {
 		var c Capabilities
@@ -1850,6 +1857,13 @@ func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget 
 	if err != nil {
 		return job, false, err
 	}
+	// The time limit of a turn no person started is the policy's, filled
+	// after the hash: it is control's, not what the caller asked, so a retry
+	// of the request matches whatever the policy says then (timelimit.go).
+	limit, err := q.timeLimitOf(kind, spec, links)
+	if err != nil {
+		return job, false, err
+	}
 	err = q.tx(func(tx *sql.Tx) error {
 		if key != "" {
 			var id, h, awaited, jobLinks string
@@ -1985,7 +1999,9 @@ func (q *Queue) createAt(team, kind, key string, spec Spec, links Links, budget 
 				return err
 			}
 		}
-		sb, _ := json.Marshal(spec)
+		kept := spec
+		kept.TimeLimit = limit
+		sb, _ := json.Marshal(kept)
 		lb, _ := json.Marshal(stored(links))
 		var k, sess, tr any
 		if key != "" {

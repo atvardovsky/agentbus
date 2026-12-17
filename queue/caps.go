@@ -269,56 +269,64 @@ const labelsTake = `NOT EXISTS (SELECT 1 FROM json_each(j.spec, '$.labels') l
 // folder (its machine and reference) reported by two runners is listed once,
 // from the one seen last. Equal paths on two machines have one reference,
 // and are two folders. A report that does not hold now (Runner.ReportState)
-// lists its folders with the reason, as its CLIs read unknown.
+// lists its folders with the reason, as its CLIs read unknown. Each row is
+// the runner's own (Runner.FolderRows).
 func (q *Queue) Folders(team string) ([]RunnerFolder, error) {
-	rows, err := q.db.Query(`SELECT `+runnerCols+`, folder_since FROM runners WHERE team = ? AND caps IS NOT NULL AND removed IS NULL ORDER BY seen DESC, id`, team)
+	all, err := q.Runners(team)
 	if err != nil {
-		return nil, fmt.Errorf("queue: read runners: %w", err)
+		return nil, err
 	}
-	defer rows.Close()
 	now := q.now()
+	sections := make([][]RunnerFolder, len(all))
+	for i, r := range all {
+		sections[i] = r.FolderRows(now)
+	}
+	return UniqueFolders(sections), nil
+}
+
+// UniqueFolders is the folders of runners' reports, each its folders
+// section, in their order, each machine's folder once: from the first
+// report that holds it.
+func UniqueFolders(sections [][]RunnerFolder) []RunnerFolder {
 	out := []RunnerFolder{}
 	seen := map[string]bool{}
-	for rows.Next() {
-		var fs sql.NullString
-		r, err := scanRunner(rowsWith{rows, &fs})
-		if err != nil {
-			return nil, fmt.Errorf("queue: read runners: %w", err)
-		}
-		if r.Caps == nil {
-			continue
-		}
-		since := sinceOf(fs)
-		reason, _ := r.ReportState(now)
-		var reported *time.Time
-		if !r.Reported.IsZero() {
-			t := r.Reported
-			reported = &t
-		}
-		mid := r.Caps.MachineID()
-		for _, f := range r.Caps.Folders {
-			key := mid + "/" + f.Ref
+	for _, fs := range sections {
+		for _, f := range fs {
+			key := f.Machine + "/" + f.Ref
 			if seen[key] {
 				continue
 			}
 			seen[key] = true
-			rf := RunnerFolder{Ref: f.Ref, Name: f.Name, Machine: mid, Runner: r.ID, Method: f.Method, Fallback: f.Fallback, Used: f.Used, Missing: f.Missing, ReportedAt: reported, Reason: reason}
-			if t, ok := since[f.Ref]; ok {
-				rf.Since = &t
-			}
-			out = append(out, rf)
+			out = append(out, f)
 		}
 	}
-	return out, rows.Err()
+	return out
 }
 
-// rowsWith scans a runner row and then the extra columns after it.
-type rowsWith struct {
-	rows  *sql.Rows
-	extra *sql.NullString
+// FolderRows is the folders section of r's report as control reads it at
+// now: one row per folder it reports, with when it first appeared, the
+// report's age and, when the report does not hold now, why.
+func (r Runner) FolderRows(now time.Time) []RunnerFolder {
+	out := []RunnerFolder{}
+	if r.Caps == nil {
+		return out
+	}
+	reason, _ := r.ReportState(now)
+	var reported *time.Time
+	if !r.Reported.IsZero() {
+		t := r.Reported
+		reported = &t
+	}
+	mid := r.Caps.MachineID()
+	for _, f := range r.Caps.Folders {
+		rf := RunnerFolder{Ref: f.Ref, Name: f.Name, Machine: mid, Runner: r.ID, Method: f.Method, Fallback: f.Fallback, Used: f.Used, Missing: f.Missing, ReportedAt: reported, Reason: reason}
+		if t, ok := r.FolderSince[f.Ref]; ok {
+			rf.Since = &t
+		}
+		out = append(out, rf)
+	}
+	return out
 }
-
-func (r rowsWith) Scan(dest ...any) error { return r.rows.Scan(append(dest, r.extra)...) }
 
 // RunnerFolder is one folder in Folders: a row of its machine's report.
 type RunnerFolder struct {

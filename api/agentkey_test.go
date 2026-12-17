@@ -46,15 +46,15 @@ func TestWorkspaceRetryIsAnsweredByItsKey(t *testing.T) {
 	} {
 		saveAgent(t, e, "PUT", "/api/v0/agents/"+string(worker.ID), `{"name":"Worker","harness":"claude","access":"subscription","mode":"copy"}`)
 		body := fmt.Sprintf(`{%s,"agent":%q,"idempotency_key":"k-typed-%s"}`, c.folders, worker.ID, c.name)
-		var first, again FolderCheck
+		var first, again MachineAction
 		code, raw = post(body)
-		if code != http.StatusAccepted || json.Unmarshal([]byte(raw), &first) != nil || first.Job == "" {
+		if code != http.StatusAccepted || json.Unmarshal([]byte(raw), &first) != nil || first.ID == "" {
 			t.Fatalf("%s typed: %d %s, want the check", c.name, code, raw)
 		}
 		saveAgent(t, e, "PUT", "/api/v0/agents/"+string(worker.ID), `{"name":"Worker","harness":"claude","access":"subscription","mode":"`+c.mode+`"}`)
 		code, raw = post(body)
-		if code != http.StatusAccepted || json.Unmarshal([]byte(raw), &again) != nil || again.Job != first.Job || again.State != CheckChecking {
-			t.Fatalf("%s typed, retried after the agent became %s: %d %s, want check %s", c.name, c.mode, code, raw, first.Job)
+		if code != http.StatusAccepted || json.Unmarshal([]byte(raw), &again) != nil || again.ID != first.ID || again.State != ActionQueued {
+			t.Fatalf("%s typed, retried after the agent became %s: %d %s, want check %s", c.name, c.mode, code, raw, first.ID)
 		}
 	}
 

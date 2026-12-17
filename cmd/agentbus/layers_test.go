@@ -119,6 +119,11 @@ func TestPackageLayers(t *testing.T) {
 		{[]string{"proctag"}, append([]string{"harness", "run", "agents", "workspace", "isolation", "api", "gateway", "adapter", "event",
 			"cost", "replay", "store", "body", "logfile", "settings", "cmd", "folders", "connector", "blobs", "credentials", "netjail",
 			"homefiles", "applied", "models", "ids", "wall", "machine", "toolreg", "tools", "redact", "testwait", "proctest", "racetest", "testchild"}, jobSide...)},
+		// brand, the brand kit's icons, uses nothing of the module, so
+		// every package may use it.
+		{[]string{"brand"}, append([]string{"harness", "run", "agents", "workspace", "isolation", "api", "gateway", "adapter", "event",
+			"cost", "replay", "store", "body", "logfile", "settings", "cmd", "folders", "connector", "blobs", "credentials", "netjail",
+			"homefiles", "applied", "models", "ids", "wall", "machine", "toolreg", "tools", "redact", "cockpit"}, jobSide...)},
 		// redact, the one redactor of secrets in text, uses nothing of the
 		// module, so every package may use it.
 		{[]string{"redact"}, append([]string{"harness", "run", "agents", "workspace", "isolation", "api", "gateway", "adapter", "event",

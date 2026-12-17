@@ -139,6 +139,7 @@ var turnTokenDoc = map[string]string{
 	"listTools":        docReadBrakes,
 	"getTool":          docReadBrakes,
 	"listRunners":      docReadBrakes,
+	"getRunner":        docReadBrakes,
 	"getVersion":       docAnyRead,
 	"getSettings":      docReadBrakes,
 	"getPermissions":   docReadBrakes,
@@ -172,7 +173,9 @@ const askCaps = "[limits] in the settings (PUT /api/v0/settings/permissions): th
 	"Each turn is in one request tree, recorded when it is made, and the cap counts by turn: " +
 	"a turn that continues another session counts against the asker's tree, never that session's earlier turns. " +
 	"The cap holds every turn the tree gets: asked work, and the reply an on delivers. " +
-	"There is no cap on depth or on how many turns are asked for: those retired in 0.6.11."
+	"There is no cap on depth or on how many turns are asked for: those retired in 0.6.11. " +
+	"Each turn an agent or AgentBus starts also has a time limit, max_minutes_per_agent_turn (180 minutes by default, 0 is off), unless the request names timeout_minutes: " +
+	"past it the turn ends failed with reason timeout, and its asker hears so."
 
 // spec is the description as served, built on first use. New builds it, so a
 // table or type it cannot describe stops the service from starting.
@@ -732,6 +735,17 @@ func describeRoutes(table []route, runner bool) (*openapi3.T, error) {
 			return nil, fmt.Errorf("api: tag %q has no route", t.name)
 		}
 	}
+	if !runner {
+		// Each machine action kind's input and result, as components.
+		for _, k := range machineKinds {
+			if _, err := c.ref(k.input); err != nil {
+				return nil, err
+			}
+			if _, err := c.ref(k.result); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if err := c.finish(); err != nil {
 		return nil, err
 	}
@@ -742,8 +756,49 @@ func describeRoutes(table []route, runner bool) (*openapi3.T, error) {
 		if err := c.kindSchemas(); err != nil {
 			return nil, err
 		}
+		if err := c.machineKindSchemas(); err != nil {
+			return nil, err
+		}
 	}
 	return doc, nil
+}
+
+// machineKindSchemas ties each machine action kind to its input and result
+// types, from the table (machineKinds): kind lists every kind, the request
+// is one of the kinds, each with its input, and an action's result is any
+// of their results.
+func (c *components) machineKindSchemas() error {
+	req, act := c.schemas["MachineActionRequest"], c.schemas["MachineAction"]
+	if req == nil || req.Value == nil || act == nil || act.Value == nil {
+		return fmt.Errorf("api: no schema for a machine action")
+	}
+	var names []any
+	var variants, results openapi3.SchemaRefs
+	for _, k := range machineKinds {
+		in, res := typeName(reflect.TypeOf(k.input)), typeName(reflect.TypeOf(k.result))
+		names = append(names, k.name)
+		variants = append(variants, &openapi3.SchemaRef{Value: &openapi3.Schema{Title: k.name, Description: k.doc,
+			Properties: openapi3.Schemas{
+				"kind":  {Value: &openapi3.Schema{Const: k.name}},
+				"input": openapi3.NewSchemaRef("#/components/schemas/"+in, nil),
+			}}})
+		results = append(results, openapi3.NewSchemaRef("#/components/schemas/"+res, nil))
+	}
+	for _, s := range []*openapi3.Schema{req.Value, act.Value} {
+		if p := s.Properties["kind"]; p != nil && p.Value != nil {
+			p.Value.Enum = names
+		}
+	}
+	req.Value.OneOf = variants
+	if p := req.Value.Properties["input"]; p != nil && p.Value != nil {
+		p.Value.Type, p.Value.Format, p.Value.Items = &openapi3.Types{"object"}, "", nil
+	}
+	if p := act.Value.Properties["result"]; p != nil && p.Value != nil {
+		// anyOf: the result types may overlap, and the action's kind says
+		// which one it is.
+		act.Value.Properties["result"] = &openapi3.SchemaRef{Value: &openapi3.Schema{Description: p.Value.Description, AnyOf: results}}
+	}
+	return nil
 }
 
 // replyKey names an error reply by its status and words.

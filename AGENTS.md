@@ -3,6 +3,8 @@
 For people and coding agents who change AgentBus. `CLAUDE.md` is a symlink to this file, so every
 agent reads the same text. Keep it a symlink.
 
+If `AGENTS.local.md` exists in this folder, read it too.
+
 ## What this repository is
 
 The AgentBus framework: the `agentbus` command, the gateway, the adapters, the store, own replay and

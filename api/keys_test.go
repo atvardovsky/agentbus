@@ -1967,9 +1967,7 @@ func TestEveryWriteRouteRefusesRevokedKeyAtHandlerEntry(t *testing.T) {
 				}
 			},
 		},
-		"POST /api/v0/folders":               {path: "/api/v0/folders", body: `{"folder":"/tmp","machine":"` + machine + `"}`},
-		"POST /api/v0/folder-lists":          {path: "/api/v0/folder-lists", body: `{"machine":"` + machine + `"}`},
-		"POST /api/v0/folder-makes":          {path: "/api/v0/folder-makes", body: `{"machine":"` + machine + `","path":"/tmp","name":"sub"}`},
+		"POST /api/v0/machine-actions":       {path: "/api/v0/machine-actions", body: `{"kind":"folder.check","machine":"` + machine + `","input":{"folder":"/tmp"}}`},
 		"POST /api/v0/approvals/{id}":        {path: "/api/v0/approvals/ap-all-routes", body: `{"decision":"once"}`},
 		"POST /api/v0/events":                {path: "/api/v0/events", body: `{"kind":"x.test.route","session":"` + sMain + `","text":"ok"}`},
 		"POST /api/v0/mcp":                   {path: "/api/v0/mcp", body: `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"call_api","arguments":{"method":"POST","path":"/api/v0/events","body":{"kind":"x.test.mcp","session":"` + sMain + `","text":"ok"}}}}`, mcp: true},

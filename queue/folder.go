@@ -13,7 +13,7 @@ package queue
 // runner is handed no path and refuses the job.
 //
 // The request that typed the path does not wait for the runner: it answers
-// 202 with the job (api/typedfolder.go), and the job's result carries the
+// 202 with the job (api/typedfolder.go, api/machineactions.go), and the job's result carries the
 // reference, or the plain reason it was refused. A workspace asked for on a
 // typed path rides the job (Spec.MakeWorkspace), and control's finisher
 // makes it when the job succeeds (jobs.keepOutcomes).
@@ -81,7 +81,7 @@ const (
 )
 
 // FolderKeep bounds how long control holds what a folder list or make
-// answered, in memory, for GET /api/v0/folder-checks/{id} to read.
+// answered, in memory, for GET /api/v0/machine-actions/{id} to read.
 const FolderKeep = 10 * time.Minute
 
 // FolderListing is what a folder list job answers: the folder listed, as

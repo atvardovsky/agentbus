@@ -235,7 +235,7 @@ func TestOpenSignsInWithEveryKeyRevoked(t *testing.T) {
 	t.Parallel()
 	home := shortHome(t)
 	svc := keysService(t, home)
-	if say := svc.listenOpen(home, kernelPeerUID); say != "" {
+	if say := svc.listenOpen(home, kernelPeerUID, true); say != "" {
 		t.Fatal(say)
 	}
 	key := readToken(t, home)
@@ -276,7 +276,7 @@ func TestOpenSignsInWithEveryKeyRevoked(t *testing.T) {
 		t.Error("a clean stop left the socket")
 	}
 	svc2 := keysService(t, home)
-	if say := svc2.listenOpen(home, kernelPeerUID); say != "" {
+	if say := svc2.listenOpen(home, kernelPeerUID, true); say != "" {
 		t.Fatal(say)
 	}
 	if svc2.newKey != "" {

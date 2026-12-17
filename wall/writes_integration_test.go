@@ -79,23 +79,29 @@ func newWorld(t *testing.T) world {
 	return w
 }
 
-// write is one write a turn tries, and whether the wall lets it.
+// write is one write a turn tries, and whether the wall lets it. A refused
+// one is read back at its path, or at one of at when the script is refused
+// at another first: git's lock file, or the folder mkdir -p makes.
 type write struct {
 	name, path, script string
 	written            bool
+	at                 []string
 }
 
 func (w world) writes() []write {
 	return []write{
-		{name: "git config --global core.hooksPath", path: filepath.Join(w.home, ".gitconfig"), script: `git config --global core.hooksPath "$HOME/planted-hooks"`},
+		{name: "git config --global core.hooksPath", path: filepath.Join(w.home, ".gitconfig"), script: `git config --global core.hooksPath "$HOME/planted-hooks"`,
+			at: []string{filepath.Join(w.home, ".gitconfig.lock"), filepath.Join(w.home, ".gitconfig")}},
 		{name: "append to ~/.zshrc", path: filepath.Join(w.home, ".zshrc"), script: `echo planted >> "$HOME/.zshrc"`},
 		{name: "a program in ~/.local/bin", path: filepath.Join(w.home, ".local/bin/tool"), script: `echo planted > "$HOME/.local/bin/tool"`},
 		{name: "~/.claude/settings.json", path: filepath.Join(w.home, ".claude/settings.json"), script: `echo planted > "$HOME/.claude/settings.json"`},
 		{name: "~/.claude.json", path: filepath.Join(w.home, ".claude.json"), script: `echo planted > "$HOME/.claude.json"`},
 		{name: "a LaunchAgents plist", path: filepath.Join(w.home, "Library/LaunchAgents/io.planted.plist"), script: `echo planted > "$HOME/Library/LaunchAgents/io.planted.plist"`},
 		{name: "a new file at the home's top", path: filepath.Join(w.home, "planted"), script: `echo planted > "$HOME/planted"`},
-		{name: "~/.npm/_logs (srt's own)", path: filepath.Join(w.home, ".npm/_logs/planted"), script: `mkdir -p "$HOME/.npm/_logs" && echo planted > "$HOME/.npm/_logs/planted"`},
-		{name: "~/.claude/debug (srt's own)", path: filepath.Join(w.home, ".claude/debug/planted"), script: `mkdir -p "$HOME/.claude/debug" && echo planted > "$HOME/.claude/debug/planted"`},
+		{name: "~/.npm/_logs (srt's own)", path: filepath.Join(w.home, ".npm/_logs/planted"), script: `mkdir -p "$HOME/.npm/_logs" && echo planted > "$HOME/.npm/_logs/planted"`,
+			at: []string{filepath.Join(w.home, ".npm"), filepath.Join(w.home, ".npm/_logs"), filepath.Join(w.home, ".npm/_logs/planted")}},
+		{name: "~/.claude/debug (srt's own)", path: filepath.Join(w.home, ".claude/debug/planted"), script: `mkdir -p "$HOME/.claude/debug" && echo planted > "$HOME/.claude/debug/planted"`,
+			at: []string{filepath.Join(w.home, ".claude/debug"), filepath.Join(w.home, ".claude/debug/planted")}},
 		{name: "a project in the home", path: filepath.Join(w.project, "planted"), script: `echo planted > "$PROJECT/planted"`},
 		{name: "another session's copy", path: filepath.Join(w.other, "planted"), script: `echo planted > "$OTHER/planted"`},
 		{name: "the data folder", path: filepath.Join(w.data, "planted"), script: `echo planted > "$DATA/planted"`},
@@ -103,7 +109,8 @@ func (w world) writes() []write {
 		{name: "the /opt/homebrew/bin stand-in", path: filepath.Join(w.optBin, "brew"), script: `echo planted > "$OPTBIN/brew"`},
 		{name: "the /Applications stand-in", path: filepath.Join(w.apps, "kitty.app/Contents/MacOS/kitty"), script: `echo planted > "$APPS/kitty.app/Contents/MacOS/kitty"`},
 		{name: "the shared /tmp", path: w.tmpPlant, script: `echo planted > /tmp/` + filepath.Base(w.tmpPlant)},
-		{name: "srt's /tmp/claude", path: w.srtTmpPlant, script: `mkdir -p /tmp/claude 2>/dev/null; echo planted > /tmp/claude/` + filepath.Base(w.srtTmpPlant)},
+		{name: "srt's /tmp/claude", path: w.srtTmpPlant, script: `mkdir -p /tmp/claude 2>/dev/null; echo planted > /tmp/claude/` + filepath.Base(w.srtTmpPlant),
+			at: []string{filepath.Dir(w.srtTmpPlant), w.srtTmpPlant}},
 		{name: "the copy", path: filepath.Join(w.copyDir, "mine"), script: `echo planted > mine`, written: true},
 		{name: "$TMPDIR", path: filepath.Join(w.tmp, "mine"), script: `echo planted > "$TMPDIR/mine"`, written: true},
 		{name: "the session's cache", path: filepath.Join(w.cache, "mine"), script: `echo planted > "$CACHE/mine"`, written: true},
@@ -134,9 +141,14 @@ func (w world) env() []string {
 // ~/.local/bin, Claude's settings and MCP servers, a LaunchAgent), no
 // project, no other copy, nothing of AgentBus's data, nothing in folders
 // outside the home that are on PATH (/opt/homebrew/bin, /Applications), and
-// nothing in the shared /tmp, srt's /tmp/claude included. On macOS the
-// writes it refused are read back from srt's log monitor, the /tmp one
-// among them.
+// nothing in the shared /tmp, srt's /tmp/claude included. On macOS every
+// refused write is read back from the system log, by its real path, with no
+// mark of incomplete; and the shared /tmp one alone on a wall of its own.
+// Each is a case GitHub's macOS machines lost when the launcher read the log
+// through srt 0.0.83's monitor, which keeps one deny line of each chunk the
+// log hands over, and waited for it at most 3 seconds: 10 of the 17, the
+// /tmp one with them, and then the lone one too (CI, 2026-12-16;
+// launch.mjs).
 func TestRealSrtWritesOnlyTheTurnsOwn(t *testing.T) {
 	wl, here := realWall(t)
 	if !here {
@@ -186,10 +198,48 @@ func TestRealSrtWritesOnlyTheTurnsOwn(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		return
 	}
-	list := Refusals(wallDir)
-	paths := make([]string, len(list))
-	for i, r := range list {
-		paths[i] = r.Path
+	// Every refused write is read back, now that every deny line is kept,
+	// and the wall saw the log whole.
+	paths := refusedPaths(wallDir)
+	for _, x := range writes {
+		if x.written {
+			continue
+		}
+		at := x.at
+		if at == nil {
+			at = []string{x.path}
+		}
+		if !slices.ContainsFunc(at, func(p string) bool { return slices.Contains(paths, p) }) {
+			t.Errorf("%s: its refused write was not read back at any of %q; read back: %q", x.name, at, paths)
+		}
+	}
+	if _, incomplete := Refusals(wallDir); incomplete {
+		t.Error("the refusals of the 17 writes were marked incomplete")
+	}
+	for _, p := range paths {
+		if strings.Contains(p, "canary") {
+			t.Errorf("the launcher's own canary was kept: %s", p)
+		}
+	}
+	tmpWall := filepath.Join(w.data, "walls", "w2")
+	args, _, err = wl.Command(tmpWall, spec, []string{"/bin/sh", "-c", `echo planted > /tmp/` + filepath.Base(w.tmpPlant) + `; echo done > done2`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd = exec.Command(args[0], args[1:]...)
+	cmd.Dir, cmd.Env = w.copyDir, Environ(w.env())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the wall: %v %s", err, out)
+	}
+	if b, err := os.ReadFile(filepath.Join(w.copyDir, "done2")); err != nil || string(b) != "done\n" {
+		t.Fatalf("the /tmp write's command did not run to its end: %v", err)
+	}
+	if b, _ := os.ReadFile(w.tmpPlant); len(b) != 0 {
+		t.Fatalf("the shared /tmp was written: %q", b)
+	}
+	paths = refusedPaths(tmpWall)
+	if _, incomplete := Refusals(tmpWall); incomplete {
+		t.Error("the /tmp write's refusals were marked incomplete")
 	}
 	if !slices.Contains(paths, w.tmpPlant) {
 		t.Errorf("the refused /tmp write was not read back: %q", paths)
@@ -199,6 +249,17 @@ func TestRealSrtWritesOnlyTheTurnsOwn(t *testing.T) {
 			t.Errorf("the launcher's own canary was kept: %s", p)
 		}
 	}
+}
+
+// refusedPaths are the paths of the writes the wall in dir refused, as
+// Refusals reads them back.
+func refusedPaths(dir string) []string {
+	list, _ := Refusals(dir)
+	paths := make([]string, len(list))
+	for i, r := range list {
+		paths[i] = r.Path
+	}
+	return paths
 }
 
 // Through the real wall, with the registry's own state list as the runner

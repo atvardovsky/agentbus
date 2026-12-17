@@ -233,10 +233,12 @@ type Config struct {
 	// read once when a walled turn's wall is built: the turn's hint names it
 	// (wallhint.go). Nil, or an error, leaves the turn with no hint.
 	WallWritable func(w Wall) ([]string, error)
-	// WallRefused reads the writes the wall in dir (Wall.Dir) refused, once
-	// the turn's command has ended: each once, a name with a random part
-	// counted once (wall.Refusals). Nil reads none.
-	WallRefused func(dir string) []WallRefusal
+	// WallRefused reads the writes the wall in dir (Wall.Dir) refused: once
+	// the turn's command has ended, for the record, and while it runs, for
+	// the turn's hint (wallhint.go). Each once, a name with a random part
+	// counted once, and whether the wall marked them incomplete, so some may
+	// be missing (wall.Refusals). Nil reads none.
+	WallRefused func(dir string) (refused []WallRefusal, incomplete bool)
 	// WallFiles is the folder each Copy turn's wall files (the launcher and
 	// its settings) are made in: in the data folder, which WallFolders names, so
 	// no turn's processes write another turn's wall before it starts (found
@@ -1460,12 +1462,13 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			return nil, refuse(http.StatusServiceUnavailable, noWall+": "+err.Error())
 		}
 		// What the turn may use instead of what its wall refuses, from the
-		// list that wall enforces, for its runner to give it once its agent
-		// read a refusal (wallhint.go). Read before WallEnv, which gives TMPDIR
-		// to the wall's own Node.js and holds the turn's for its command.
+		// list that wall enforces and the wall's own report of what it
+		// refused, for its runner to give it once its agent read a refusal
+		// (wallhint.go). Read before WallEnv, which gives TMPDIR to the
+		// wall's own Node.js and holds the turn's for its command.
 		if e.cfg.WallWritable != nil {
 			if list, err := e.cfg.WallWritable(*walled); err == nil {
-				e.wallHints.set(t.session, t.id, wallHint(list, envValue(cmd.Env, "TMPDIR"), t.id))
+				e.wallHints.set(t.session, t.id, newWallHint(list, envValue(cmd.Env, "TMPDIR"), t.id, walled.Dir, expectedMatch(expected)))
 			}
 		}
 		if e.cfg.WallEnv != nil {
@@ -2494,34 +2497,19 @@ func writeToolsFiles(h harness.ToolsFiler, t harness.Turn, key, cache string) (t
 // for what else it hit. Of the rest the first RefusalsKept are recorded,
 // and the last event says how many refused writes were past them (more). A
 // write under the shared /tmp or the system's temp folder is told where its
-// turn's scratch files go instead.
+// turn's scratch files go instead. A report the wall marked incomplete marks
+// the last event incomplete, or is one event of its own that says only that
+// (incompleteText), so a refusal missed is never silent.
 func (e *Engine) recordRefused(t turn, dir string, at time.Time, expected []harness.ExpectedPath) {
 	if e.cfg.WallRefused == nil {
 		return
 	}
-	// The kernel names a real path (/private/tmp for /tmp), so each root is
-	// matched as given and as its real path.
-	roots := make([][]string, len(expected))
-	for i, x := range expected {
-		roots[i] = []string{x.Root}
-		if real, err := filepath.EvalSymlinks(x.Root); err == nil && real != x.Root {
-			roots[i] = append(roots[i], real)
-		}
-	}
-	match := func(p string) int {
-		for i, x := range expected {
-			for _, root := range roots[i] {
-				if x.Match(root, p) {
-					return i
-				}
-			}
-		}
-		return -1
-	}
+	match := expectedMatch(expected)
 	var out []event.Event
 	byExpected := map[int]int{}
 	kept, more := 0, 0
-	for _, r := range e.cfg.WallRefused(dir) {
+	refused, incomplete := e.cfg.WallRefused(dir)
+	for _, r := range refused {
 		n := max(r.Count, 1)
 		ref := &event.WallRefusal{Path: r.Path, Operation: r.Operation, Process: r.Process, Count: n}
 		if i := match(r.Path); i >= 0 {
@@ -2541,12 +2529,16 @@ func (e *Engine) recordRefused(t turn, dir string, at time.Time, expected []harn
 		kept++
 		out = append(out, event.Event{Refused: ref, Text: refusedText(r.Path)})
 	}
+	if incomplete && len(out) == 0 {
+		out = append(out, event.Event{Refused: &event.WallRefusal{}, Text: incompleteText})
+	}
 	for i, ev := range out {
 		if ev.Refused.Count == 1 {
 			ev.Refused.Count = 0
 		}
 		if i == len(out)-1 {
 			ev.Refused.More = more
+			ev.Refused.Incomplete = incomplete
 		}
 		ev.ID, ev.Kind, ev.Time, ev.Session, ev.Turn = newEventID(), event.WallRefused, at.UTC(), t.session, t.id
 		if _, _, err := e.cfg.Store.Append(ev); err != nil {
@@ -2556,16 +2548,41 @@ func (e *Engine) recordRefused(t turn, dir string, at time.Time, expected []harn
 	}
 }
 
+// expectedMatch says which of expected a refused write to p is, -1 for none.
+// The kernel names a real path (/private/tmp for /tmp), so each root is
+// matched as given and as its real path.
+func expectedMatch(expected []harness.ExpectedPath) func(p string) int {
+	roots := make([][]string, len(expected))
+	for i, x := range expected {
+		roots[i] = []string{x.Root}
+		if real, err := filepath.EvalSymlinks(x.Root); err == nil && real != x.Root {
+			roots[i] = append(roots[i], real)
+		}
+	}
+	return func(p string) int {
+		for i, x := range expected {
+			for _, root := range roots[i] {
+				if x.Match(root, p) {
+					return i
+				}
+			}
+		}
+		return -1
+	}
+}
+
+// incompleteText is the text of a turn's one wall.refused when its wall
+// recorded no refused write but could not say it saw them all.
+const incompleteText = "The wall could not read all of this turn's refused writes from the system log, so some may be missing."
+
 // refusedText says why the wall refused a write to p, in fixed words. A
 // write under the shared /tmp, or under macOS's own per-user temp folder
 // (confstr's DARWIN_USER_TEMP_DIR, /private/var/folders/<x>/<id>/T, which
 // macOS mktemp and xcrun use whatever TMPDIR says), is told where its
 // turn's scratch files go instead.
 func refusedText(p string) string {
-	for _, tmp := range []string{"/tmp", "/private/tmp"} {
-		if p == tmp || strings.HasPrefix(p, tmp+"/") {
-			return "The wall refused a write to the shared /tmp, which is not writable: scratch files go in $TMPDIR, which is the turn's own."
-		}
+	if inSharedTmp(p) {
+		return "The wall refused a write to the shared /tmp, which is not writable: scratch files go in $TMPDIR, which is the turn's own."
 	}
 	if darwinUserTemp.MatchString(p) {
 		return "The wall refused a write to the system's temp folder, which is not writable: scratch files go in $TMPDIR, which is the turn's own. " +
@@ -2573,6 +2590,22 @@ func refusedText(p string) string {
 	}
 	return "The wall refused a write outside the turn's own folders: it writes its copy, $TMPDIR, the session's cache and each agent's own state, nothing else."
 }
+
+// inSharedTmp says p is the shared /tmp or below it, as given or as the
+// kernel names it.
+func inSharedTmp(p string) bool {
+	for _, tmp := range []string{"/tmp", "/private/tmp"} {
+		if p == tmp || strings.HasPrefix(p, tmp+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedTemp says p is in a temp folder every process shares, the one
+// refusedText tells to use $TMPDIR instead: the shared /tmp or macOS's
+// per-user temp folder.
+func sharedTemp(p string) bool { return inSharedTmp(p) || darwinUserTemp.MatchString(p) }
 
 // darwinUserTemp matches a path in macOS's per-user temp folder, as the
 // kernel names it: /private/var/folders/<x>/<id>/T or below. /var is a link
