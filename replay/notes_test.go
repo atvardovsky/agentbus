@@ -19,6 +19,10 @@ type fakeNotes struct {
 	waiting  []event.Added
 	returned int
 	gave     int
+	// hint is the note Refused keeps at the first refusal; refused counts
+	// the calls of Refused.
+	hint    string
+	refused int
 }
 
 func (f *fakeNotes) TakeNotes(_, _ string) []event.Added {
@@ -28,6 +32,17 @@ func (f *fakeNotes) TakeNotes(_, _ string) []event.Added {
 }
 
 func (f *fakeNotes) GaveNotes(_, _ string, notes []event.Added) { f.gave += len(notes) }
+
+// Refused counts the refusals the turn's agent read, and keeps hint as a
+// waiting note at the first, as a runner keeps its wall's hint once a turn.
+func (f *fakeNotes) Refused(_, _ string) bool {
+	f.refused++
+	if f.hint == "" || f.refused > 1 {
+		return false
+	}
+	f.waiting = append(f.waiting, event.Added{Kind: event.AddedNote, Bytes: len(f.hint), Text: f.hint, Note: -1})
+	return true
+}
 
 func (f *fakeNotes) ReturnNotes(_, _ string, notes []event.Added) {
 	f.returned += len(notes)
@@ -85,7 +100,7 @@ func noteCasesOf(text string) []noteCase {
 	claudeSummary := `{"role":"user","content":[{"type":"text","text":"This session is being continued from a previous conversation. Summary: listed files."}]}`
 	claudeSys := `{"role":"system","content":"# Environment\nenv"}`
 	codexHead := func(p string) string {
-		return `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","input":[` +
+		return `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":[` +
 			`{"type":"message","role":"developer","content":[{"type":"input_text","text":"base"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["model.base_instructions"]}},` +
 			`{"type":"message","role":"user","content":[{"type":"input_text","text":"` + p + `"}],"internal_chat_message_metadata_passthrough":{"content_item_kinds":["user.text"]}}`
 	}
@@ -132,8 +147,8 @@ func noteCasesOf(text string) []noteCase {
 		{name: "openai-responses", replayer: NewCodex, conversation: "input",
 			first: codexHead("one") + `]}`, second: codexHead("one") + codexStep("c1") + `]}`,
 			third:     codexHead("one") + codexStep("c1") + codexStep("c2") + `]}`,
-			compacted: `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","input":[` + codexBase + `,` + codexSummary + codexStep("c3") + `]}`,
-			again: `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","input":[{"type":"compaction","encrypted_content":"U1VNMg=="}` +
+			compacted: `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":[` + codexBase + `,` + codexSummary + codexStep("c3") + `]}`,
+			again: `{"model":"gpt-x","stream":true,"store":false,"prompt_cache_key":"th1","tools":[{"type":"function","name":"exec","parameters":{"type":"object"}}],"input":[{"type":"compaction","encrypted_content":"U1VNMg=="}` +
 				codexStep("c4") + codexStep("c5") + `]}`,
 			afterSummary: 1,
 			side:         `{"model":"gpt-x","prompt_cache_key":"other","input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"one"}]}]}`,

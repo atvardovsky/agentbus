@@ -316,11 +316,11 @@ var Kinds = []KindInfo{
 	{WorkspaceFailed, "A discard, update or close of a sandbox workspace ended without doing its work (POST /api/v0/workspaces/{id}/discard, /update or /close): workspace names it, and failed holds the action (discard, update or close), why it failed (error), and who asked. The action may be sent again. It has the id the action's success event would have had, the event the route's 202 named, so one request has one outcome. A refused apply is not one: workspace.applied records it, with result refused and the files. Stored once per action. Show it as an error.", []string{"workspace", "failed"}},
 	{WorkspaceKept, "AgentBus came to put a sandbox workspace's copy away and kept it: workspace names it, and put_away holds the on and the event that queued the put-away, when it was queued, when it came due, and why it kept the copy (putting copies away was turned off, a put-away for a later event decides instead, other work waiting or running, the workspace used since, work not applied or discarded, no copy, or the record could not be read). Nothing was removed. Stored once per put-away.", []string{"workspace", "put_away"}},
 	{TurnStarted, "A person's message started a turn. Stored once per turn id; text holds their words; agent and folder name the run's agent and folder, empty when no run started the session (a record from before 0.6.10 only). A turn started by POST /api/v0/turns has its turn.started stored by the API, with the prompt as sent, before its agent starts. Since 0.6.10 only a run starts a turn: a model call never writes a turn.started.", nil},
-	{ModelRequested, "The harness sent a request to the model: model and tools_offered.", nil},
+	{ModelRequested, "The harness sent a request to the model: model and tools_offered. A request that offers no tools is a side call: side is set on every event of its exchange.", nil},
 	{ModelResponded, "The model replied: status, text, stop_reason, usage, latency_ms, cost_usd, or error.", nil},
 	{ToolRequested, "The model asked for a tool: tool_id, tool_name, tool_input.", []string{"tool_id"}},
 	{ToolCompleted, "A tool's result reached the model: tool_id, tool_output, tool_error. Match it to its call by tool_id, never by turn.", []string{"tool_id"}},
-	{TurnCompleted, "The turn ended, from the model's stop reason: outcome and stop_reason. " +
+	{TurnCompleted, "The turn ended, from the model's stop reason: outcome and stop_reason. A side call (side) never writes one. " +
 		"A record from before 0.6.10 can hold turns a model call started with no run, from traffic pointed at the gateway by hand: their turn id is a hash of the conversation, " +
 		"and one with no turn.completed reads running. Since 0.6.10 every turn is a run's.", []string{"outcome"}},
 	{EventsDropped, "Events were lost because the output did not keep up: dropped, and sessions or all_sessions.", []string{"dropped"}},
@@ -367,7 +367,7 @@ var Kinds = []KindInfo{
 	{FolderRegistered, "A folder a person typed was checked and registered on its machine's runner (POST /api/v0/workspaces with folder): folder_ref is the reference its machine issued, and machine the connector that holds it. The path is not carried; it is kept off control's disk. No session. Stored once per folder reference and machine, as the folder is first registered, so a folder becoming known is in the record and not only in the folder listing (GET /api/v0/folders).", []string{"folder_ref", "machine"}},
 	{WorkspaceUpdated, "The person's folder as it is now was merged into a sandbox workspace's copy (POST /api/v0/workspaces/{id}/update), so the session's work sits on top of it and the next Apply writes only that work: workspace and session name it, and updated holds the result (updated, merged or conflict), on a clean update or a merge the new baseline changeset (from, the folder now) and the merged changeset (to) with the folded turns, on a merge the files left with conflict markers (unresolved), on a conflict the files that conflicted, and who asked. Nothing is written to the folder; the copy's private git does the three-way merge. Stored once per update. A running turn's own update (POST /api/v0/updates, the update_files tool) is stored the same way, once per merge, when its turn ends, before the turn's turn.changed: it names the turn, and by says kind turn.", []string{"workspace", "updated"}},
 	{WorkspaceSnapshot, "The applied state of a workspace whose record was written before 0.6.6, when its outcome events did not yet carry all of it: workspace names it, and snapshot holds its appliable turns with their changesets and checkpoints, how far a successful apply went and what it wrote, the update in force and whether a merge left conflict markers. Written once, when control starts, from what control held then. It stands for every turn.changed, apply, discard and update of the workspace before it; later ones add to it.", []string{"workspace", "snapshot"}},
-	{TurnEnded, "A turn job ended, whatever its outcome: control writes it once per turn job for every ended turn (completed, failed, canceled, or its runner lost), so a reactor (a delivery) learns a turn ended from the record, not from the scheduler's job table. It is keyed on the turn and carries no session -- a reactor trigger, not part of a session's event stream. job_session names the session control gave the turn's job when it made it, which may not be in the record (a turn refused before its session existed). state is how it ended, as the turn's state: completed, failed or canceled (records from before 0.6.14 say finished and stopped); error says why. end_seq orders ends. The changes and the reply are not here: those are turn.changed and the job's result.", []string{"turn", "state"}},
+	{TurnEnded, "A turn job ended, whatever its outcome: control writes it once per turn job for every ended turn (completed, failed, canceled, or its runner lost), so a reactor (a delivery) learns a turn ended from the record, not from the scheduler's job table. It is keyed on the turn and carries no session -- a reactor trigger, not part of a session's event stream. job_session names the session control gave the turn's job when it made it, which may not be in the record (a turn refused before its session existed). job_workspace names the workspace control gave the turn's job, when it named one, even if the turn never started. state is how it ended, as the turn's state: completed, failed or canceled (records from before 0.6.14 say finished and stopped); error says why. end_seq orders ends. The changes and the reply are not here: those are turn.changed and the job's result.", []string{"turn", "state"}},
 	{DeliveryRefused, "An on did not deliver a result to session, and never will: error says why, such as a cap on asked work reached (a delivered turn counts as work the on's maker asked for, in its request tree). origin (kind result) names the work whose result it was: its session and turn. Control writes it once per on and result. Show it as a warning.", []string{"session", "error"}},
 	{CommandEnded, "A command an agent handed to AgentBus through POST /api/v0/commands ended (the route is removed; run_command now runs a turn of the agent shell, whose end is a turn.completed), whatever its outcome: finished, failed (a non-zero exit, its time limit, or its runner lost) or stopped. Control writes it once per command, after the command's job has ended. turn is the command's id (c_...), the key its delivery on watches, and origin the turn that asked for it. command holds the line, exit_code, output (the end of stdout and stderr together, at most 16 KiB), output_bytes (all it wrote), timed_out and duration_ms; state is how it ended and error says why. No session: the asking session gets the result as a later turn.", []string{"turn", "state", "command"}},
 	{ChangesPreviewed, "What applying a workspace's changes to the person's folder would do now, the dry run of POST /api/v0/workspaces/{id}/apply computed on the folder's machine, nothing written: previewed holds the files it would write or remove (with diffs), the conflicts it would refuse, the turn it would apply up to and the turns it would carry. workspace names the workspace it is of (its session field is empty, so it never enters the session namespace). Stored so GET /api/v0/workspaces/{id}/changes serves and pages it from the record, as of this event's time; a new one is stored when a preview runs again (the workspace changed, or a fresh one was asked for). The file list can be cut (truncated) when too many to send; count still counts them all.", []string{"workspace", "previewed"}},
@@ -510,6 +510,15 @@ type Event struct {
 	// the probe takes no turn, and this ties it to the run whose agent made
 	// it, so the gateway that sent it can hand its record on with the run's.
 	Run string `json:"run,omitempty" doc:"On a probe's events made inside a run: the run's turn. The probe has no turn of its own."`
+	// Side marks every event of a side call: a model call the harness made
+	// beside the agent's own line, such as Claude Code's check of a command,
+	// a title or a summary. What marks one is the request itself, the same
+	// for every API format: it offers the model no tools (the gateway's
+	// sideCall). An agent's own line always offers tools, AgentBus's at
+	// least. A side call keeps its turn, and AgentBus passes it on as the
+	// harness sent it; its reply is never the turn's reply and never ends
+	// the turn, so it has no turn.completed.
+	Side bool `json:"side,omitempty" doc:"On every event of a side call: a model call the harness made beside the agent's own line, such as Claude Code's check of a command, a title or a summary. Its request offered the model no tools; an agent's own line always offers some. It belongs to its turn and is recorded and passed on as the harness sent it, but its reply is never the turn's reply and never ends the turn: a side call has no turn.completed. A cockpit folds it under its turn. Absent on the agent's own calls, and on events recorded before 0.7.0."`
 	// CostUSD and CostComplete, only on model.responded. CostUSD is nil when
 	// the cost is unknown (KnownCost): no usage, or nothing in the call had a
 	// price. CostComplete false means CostUSD is a lower bound, or absent.
@@ -601,6 +610,13 @@ type Event struct {
 	// never makes a session appear (jobs/ended.go). Only control writes
 	// turn.ended (jobs.RunnerKinds), so a runner never names it.
 	JobSession string `json:"job_session,omitempty" doc:"On turn.ended: the session control gave the turn's job when it made it. Not the event's session: turn.ended belongs to no session's stream, and the session may not be in the record (a turn refused before its session existed)."`
+	// JobWorkspace, only on turn.ended: the workspace control gave the
+	// turn's job (queue.Spec.Workspace), so the put-away a turn's end
+	// queues finds its workspace even when the turn never started: one
+	// stopped while its copy was being made has no turn.started (12-16:
+	// TestXProcStoppedAskIsPutAway waited for a put-away that was never
+	// queued). Not Workspace, for the reason JobSession is not Session.
+	JobWorkspace string `json:"job_workspace,omitempty" doc:"On turn.ended: the workspace control gave the turn's job, when it named one (an asked session's, or one made from another's copy). It names the workspace even when the turn never started."`
 	// EndSeq, only on turn.ended: the job's end number (queue.Job.EndSeq),
 	// control's queue's order of ends.
 	EndSeq int64 `json:"end_seq,omitempty" doc:"On turn.ended: the job's end number, counting up across control's queue in the order jobs ended. Of a session's turns, the one with the highest ended last. Absent on ends recorded before 0.6.14."`
@@ -822,6 +838,7 @@ type TurnChanges struct {
 	// DiffsCut: some files' diffs were left out, as all diffs together
 	// passed 1 MiB.
 	DiffsCut       bool          `json:"diffs_cut,omitempty" doc:"Some text files have no diff here: all the turn's diffs together passed 1 MiB, and the later ones were left out (each marked diff_left_out)."`
+	DiffsWhy       string        `json:"diffs_why,omitempty" doc:"Why no file has a diff here, when the runner could make none: its git, from AgentBus's tools bundle, is missing (a build without the bundle, and no git on PATH). Fixed wording."`
 	ContentLeftOut bool          `json:"content_left_out,omitempty" doc:"Some small text files have no content here, to keep the event small."`
 	Error          string        `json:"error,omitempty" doc:"The workspace could not be read at the end of the turn."`
 	Files          []ChangedFile `json:"files" doc:"Each changed file, sorted by path."`
@@ -954,6 +971,7 @@ type Previewed struct {
 	Count     int             `json:"count" doc:"Every file the apply would write or remove, and every conflict, counted whole; files may list fewer, with truncated."`
 	Truncated bool            `json:"truncated,omitempty" doc:"files is not every file: too many to send, so later ones were left out; count still counts them, so count minus the files listed is how many are not here."`
 	DiffsCut  bool            `json:"diffs_cut,omitempty" doc:"Some text files have no diff: all diffs together passed 1 MiB and the later ones were left out (each diff_left_out)."`
+	DiffsWhy  string          `json:"diffs_why,omitempty" doc:"Why no file has a diff or line counts here, when the runner could make none: its git, from AgentBus's tools bundle, is missing (a build without the bundle, and no git on PATH). Fixed wording. Each such file is diff_left_out, with added and removed 0."`
 	Files     []PreviewedFile `json:"files" doc:"Each file the apply would write or remove, and each conflict, sorted by path."`
 	Conflicts []RefusedFile   `json:"conflicts,omitempty" doc:"Each file in the folder that would refuse the apply, with why. Those files are in files too."`
 }
@@ -962,9 +980,9 @@ type Previewed struct {
 type PreviewedFile struct {
 	Path        string  `json:"path"`
 	Change      string  `json:"change" doc:"added, modified or deleted, against the folder now."`
-	Added       int     `json:"added" doc:"Lines the change adds. 0 when no diff could be made."`
-	Removed     int     `json:"removed" doc:"Lines the change removes. 0 when no diff could be made."`
-	Diff        *string `json:"diff,omitempty" doc:"The unified diff from the folder now to what the apply would write, for small text on both sides."`
+	Added       int     `json:"added" doc:"Lines the change adds, as git diff --numstat counts them. 0 when no diff could be made."`
+	Removed     int     `json:"removed" doc:"Lines the change removes, as git diff --numstat counts them. 0 when no diff could be made."`
+	Diff        *string `json:"diff,omitempty" doc:"git's unified diff from the folder now to what the apply would write, for small text on both sides."`
 	DiffLeftOut bool    `json:"diff_left_out,omitempty" doc:"The content changes and no diff is here: binary, a link, over 256 KiB, or past the 1 MiB of all diffs."`
 	OldMode     string  `json:"old_mode,omitempty" doc:"The file's permission bits in the folder now, in octal such as 0644, when the apply changes them; with new_mode."`
 	NewMode     string  `json:"new_mode,omitempty" doc:"The permission bits the apply leaves, in octal such as 0755, when they change; with old_mode."`

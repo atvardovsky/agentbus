@@ -25,13 +25,6 @@ func TestRecoveryDeliversRecordedAssignmentSender(t *testing.T) {
 		Continuity: "replay", ReplayFrom: "t_older", Text: assignment,
 		Origin: &event.Origin{Kind: event.OriginAsked, Session: "s_coordinator", Turn: "t_coordinator"},
 	})
-	const correction = "Leave the billing module untouched."
-	appendBoth(t, svc, event.Event{
-		ID: "evt_worker_correction", Kind: event.ContextAdded, Time: time.Now(),
-		Session: session, Turn: "t_worker_assignment", Exchange: "x_assignment",
-		Added: []event.Added{{Kind: event.AddedNote, Note: 1, Message: "m_0000000000000001", Text: correction}},
-	})
-
 	report := filepath.Join(t.TempDir(), "received")
 	t.Setenv("ABTEST_FAKE_OUT", report)
 	code, response, raw := postMessage(t, svc, token, session, map[string]any{"prompt": "Continue."})
@@ -44,18 +37,11 @@ func TestRecoveryDeliversRecordedAssignmentSender(t *testing.T) {
 		t.Fatalf("continuity = %q, want transcript", turn.Continuity)
 	}
 	received := strings.Join(readReport(t, report).Args, "\n")
-	if !strings.Contains(received, assignment) {
-		t.Fatalf("the fake agent did not receive the recorded assignment: %q", received)
-	}
 	for _, line := range strings.Split(received, "\n") {
-		if strings.Contains(line, ", the person to ") && strings.Contains(received, line+"\n"+assignment) {
-			t.Fatalf("the fake agent was given a coordinator assignment attributed to the person:\n%s\n%s", line, assignment)
+		if strings.Contains(line, ", an agent (session s_coordinator, turn t_coordinator) to ") &&
+			strings.Contains(received, line+"\n"+assignment) {
+			return
 		}
 	}
-	if !strings.Contains(received, "t_coordinator") {
-		t.Fatal("the fake agent did not receive the coordinator turn ID")
-	}
-	if !strings.Contains(received, correction) {
-		t.Fatal("the fake agent did not receive the earlier delivered correction")
-	}
+	t.Fatalf("the fake agent did not receive the assignment with its coordinator heading:\n%s", received)
 }

@@ -94,7 +94,8 @@ func (s *Store) TurnWall(session, turn string) (string, error) {
 // TurnText reads the whole prompt and whole reply of (session, turn) from the
 // record: the prompt is the person's own words (the turn.started's text,
 // never an earlier turn's transcript), and the reply is the text of the reply
-// to the turn's last model call, paired with that call as in Turns. found is
+// to the turn's last model call, never a side call (lastCall), paired with
+// that call as in Turns. found is
 // false when the turn has no turn.started in the record (a queued turn, or
 // none). reply is empty while that reply has not come, when it carried no
 // text, or when the turn has no calls. Neither is cut: the single turn
@@ -104,8 +105,7 @@ func (s *Store) TurnText(session, turn string) (prompt, reply string, found bool
 	var p, r sql.NullString
 	err = s.r.QueryRow(`WITH t AS (
 			SELECT e.seq, COALESCE(json_extract(e.data, '$.text'), '') AS prompt,
-				(SELECT MAX(c.seq) FROM events c WHERE c.session = e.session AND c.turn = e.turn
-					AND c.kind = 'model.requested') AS last_call
+				`+lastCall("")+` AS last_call
 			FROM events e WHERE e.session = ?1 AND e.turn = ?2 AND e.kind = 'turn.started' ORDER BY e.seq LIMIT 1
 		), u AS (
 			SELECT t.seq, t.prompt,
@@ -345,8 +345,6 @@ type TranscriptTurn struct {
 	Model                string // the model its last model call asked for
 	Prompt, Reply        string
 	Origin               event.Origin // who started the turn, from turn.started
-	Delivered            []string     // recorded session messages delivered while this turn ran
-	DeliveredCut         bool         // some delivered text did not fit
 	// PromptCut and ReplyCut say the text was cut to TranscriptTextMax.
 	PromptCut, ReplyCut bool
 	// Ran is the turn's run when it ran no model (Ran.NoModel), as TurnRan
@@ -356,10 +354,6 @@ type TranscriptTurn struct {
 
 // TranscriptTextMax bounds each prompt and reply Transcript reads, in bytes.
 const TranscriptTextMax = 16 << 10
-
-// transcriptDeliveredMax bounds the extra text sent alongside a turn in the
-// runner's transcript read.
-const transcriptDeliveredMax = 8 << 10
 
 // TranscriptTurns bounds how many turns Transcript reads: the newest turns
 // that ran a model, and apart from them the newest that ran none, so command
@@ -373,8 +367,7 @@ const TranscriptTurns = 50
 func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 	rows, err := s.r.Query(`WITH t AS (
 			SELECT e.seq, e.session, e.turn,
-				(SELECT MAX(c.seq) FROM events c WHERE c.session = e.session AND c.turn = e.turn
-					AND c.kind = 'model.requested') AS last_call
+				`+lastCall("")+` AS last_call
 			FROM events e WHERE e.seq IN (
 				SELECT seq FROM (SELECT seq FROM events WHERE session = ?1 AND kind = 'turn.started' AND turn <> ''
 					AND `+withModel+` ORDER BY seq DESC LIMIT ?2)
@@ -424,29 +417,8 @@ func (s *Store) Transcript(session string) ([]TranscriptTurn, error) {
 		return nil, fmt.Errorf("store: read a transcript: %w", err)
 	}
 	for i := range out {
-		t := &out[i]
-		if t.Ran, err = s.TurnRan(session, t.Turn); err != nil {
+		if out[i].Ran, err = s.TurnRan(session, out[i].Turn); err != nil {
 			return nil, err
-		}
-		if t.Ran.NoModel {
-			continue
-		}
-		notes, err := s.TurnNotes(session, t.Turn)
-		if err != nil {
-			return nil, err
-		}
-		room := transcriptDeliveredMax
-		for _, note := range notes {
-			text := strings.TrimSpace(note.Text)
-			if note.Message == "" || text == "" {
-				continue
-			}
-			if len(text) > room {
-				t.DeliveredCut = true
-				break
-			}
-			t.Delivered = append(t.Delivered, text)
-			room -= len(text)
 		}
 	}
 	return out, nil

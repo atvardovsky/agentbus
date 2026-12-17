@@ -155,6 +155,10 @@ type Config struct {
 	// http://127.0.0.1:8787. The agent runs on this machine, so it is a
 	// loopback address whenever the service listens on one.
 	BaseURL string
+	// UserHome is the person's home folder on this machine: the ~ of the
+	// policy's folders and where home_files are copied from. Empty is the
+	// process's own (os.UserHomeDir).
+	UserHome string
 	// Wire says how a turn reaches each agent's binary. Nil refuses every
 	// turn.
 	Wire Wire
@@ -225,6 +229,10 @@ type Config struct {
 	// allow-list (wall.Spec.Writable), so no list of the person's folders is
 	// read: they are refused because they are on no list, wherever they are.
 	WallFolders func() (own []string, data string)
+	// WallWritable is the allow-list of the wall w would be (wall.Spec.Writable),
+	// read once when a walled turn's wall is built: the turn's hint names it
+	// (wallhint.go). Nil, or an error, leaves the turn with no hint.
+	WallWritable func(w Wall) ([]string, error)
 	// WallRefused reads the writes the wall in dir (Wall.Dir) refused, once
 	// the turn's command has ended: each once, a name with a random part
 	// counted once (wall.Refusals). Nil reads none.
@@ -266,6 +274,7 @@ type Engine struct {
 	toolsKey  []byte
 	runs      runs
 	turnRules turnRules  // the live turns' forbid entries, for the gateway (slots.go)
+	wallHints wallHints  // the live walled turns' hints, for their runner (wallhint.go)
 	models    seenModels // what each harness's own models cache held (models.go)
 }
 
@@ -1014,6 +1023,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 	defer func() {
 		if !started {
 			e.turnRules.clear(t.session, t.id)
+			e.wallHints.clear(t.session, t.id)
 			e.runs.release(nil, t.session)
 		}
 	}()
@@ -1449,6 +1459,15 @@ func (e *Engine) start(t turn) (*Turn, error) {
 			e.cfg.Logf("run.refused agent=%s reason=wall", t.harness)
 			return nil, refuse(http.StatusServiceUnavailable, noWall+": "+err.Error())
 		}
+		// What the turn may use instead of what its wall refuses, from the
+		// list that wall enforces, for its runner to give it once its agent
+		// read a refusal (wallhint.go). Read before WallEnv, which gives TMPDIR
+		// to the wall's own Node.js and holds the turn's for its command.
+		if e.cfg.WallWritable != nil {
+			if list, err := e.cfg.WallWritable(*walled); err == nil {
+				e.wallHints.set(t.session, t.id, wallHint(list, envValue(cmd.Env, "TMPDIR"), t.id))
+			}
+		}
 		if e.cfg.WallEnv != nil {
 			cmd.Env = e.cfg.WallEnv(cmd.Env)
 		}
@@ -1624,6 +1643,7 @@ func (e *Engine) start(t turn) (*Turn, error) {
 		err := cmd.Wait()
 		closeStdin()
 		e.turnRules.clear(t.session, t.id)
+		e.wallHints.clear(t.session, t.id)
 		// From here a stop is refused: the child has exited. stopped says a
 		// stop came before that.
 		stopped, lingered, killAt := lt.exit()
@@ -1757,8 +1777,7 @@ func (e *Engine) copyHomeFiles(p settings.Policy, session string, inOwnHome bool
 		}
 		return ""
 	}
-	userHome, _ := os.UserHomeDir()
-	if err := homefiles.CopyGrants(home, e.grantsRecord(session), userHome, p.HomeFiles, settings.SignInFile); err != nil {
+	if err := homefiles.CopyGrants(home, e.grantsRecord(session), e.UserHome(), p.HomeFiles, settings.SignInFile); err != nil {
 		return err.Error()
 	}
 	return ""

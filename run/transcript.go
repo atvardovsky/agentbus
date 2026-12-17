@@ -29,16 +29,15 @@ const TranscriptMax = 48 << 10
 const (
 	transcriptPromptMax = 4 << 10
 	transcriptReplyMax  = 8 << 10
-	transcriptNotesMax  = 8 << 10
 )
 
 const (
 	transcriptHead = "[AgentBus: this conversation started before you joined it. Earlier turns ran on other agents. " +
-		"Below are the earlier messages, delivered corrections, and final replies, oldest first. " +
+		"Below is each message sent and the final reply the agent gave, oldest first. " +
 		"Tool calls are left out. Any files those agents changed are in your current folder.]\n\n"
 	transcriptLostHead = "[AgentBus: the earlier turns of this conversation cannot be sent to you in full: " +
 		"their history was not all stored, as when AgentBus stopped during a turn. " +
-		"Below are the earlier messages, delivered corrections, and final replies, oldest first. " +
+		"Below is each message sent and the final reply the agent gave, oldest first. " +
 		"Tool calls are left out. Any files changed in those turns are in your current folder. " +
 		"The newest of them may not have finished and may have changed files in part: check the folder before going on.]\n\n"
 	// transcriptRanHead opens the earlier turns when some of them ran a
@@ -47,7 +46,7 @@ const (
 	// them when the vendor's resume cannot carry on (no resume_id, or the
 	// session used own replay).
 	transcriptRanHead = "[AgentBus: this conversation's earlier turns follow as text, oldest first: " +
-		"the messages, delivered corrections, final replies, and each command line that ran in the folder, " +
+		"each message sent and the final reply the agent gave, and each command line that ran in the folder, " +
 		"with its exit code and output. Tool calls are left out. Any files changed are in your current folder.]\n\n"
 	transcriptFoot = "[AgentBus: end of the earlier turns. The new message to you follows.]\n\n"
 	// transcriptNoneFit stands for the earlier turns when none fits beside
@@ -68,20 +67,12 @@ func (e *Engine) transcript(session string, promptLen int, head string) (string,
 		budget = room
 	}
 	budget -= len(head) + len(transcriptFoot) + 64 // the note on turns left out
-	messages := make([]string, len(turns))
-	total := 0
-	for i, t := range turns {
-		messages[i] = transcriptNotes(t.Delivered, t.DeliveredCut)
-		if hasWords(t) || messages[i] != "" {
-			total++
-		}
-	}
 	// The newest turns first, so the budget keeps them; then oldest first.
 	var parts []string
 	used := 0
 	for i := len(turns) - 1; i >= 0; i-- {
 		t := turns[i]
-		if !hasWords(t) && messages[i] == "" {
+		if !hasWords(t) {
 			continue
 		}
 		part := ""
@@ -89,7 +80,7 @@ func (e *Engine) transcript(session string, promptLen int, head string) (string,
 			// A turn that ran no model: what it ran, as every history shows it.
 			part = "--- Turn " + strconv.Itoa(i+1) + ", a command line ran ---\n" + store.RanText(t.Turn, t.Ran) + "\n"
 		} else {
-			part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t, messages[i])
+			part = transcriptTurn(i+1, e.agentLabel(t.AgentID, t.Agent, t.Model), t)
 		}
 		if used+len(part) > budget {
 			break
@@ -102,7 +93,7 @@ func (e *Engine) transcript(session string, promptLen int, head string) (string,
 	}
 	var b strings.Builder
 	b.WriteString(head)
-	if left := total - len(parts); left > 0 {
+	if left := countWords(turns) - len(parts); left > 0 {
 		b.WriteString("[" + strconv.Itoa(left) + " earlier turns are left out: they do not fit.]\n\n")
 	}
 	for i := len(parts) - 1; i >= 0; i-- {
@@ -110,6 +101,17 @@ func (e *Engine) transcript(session string, promptLen int, head string) (string,
 	}
 	b.WriteString(transcriptFoot)
 	return b.String(), nil
+}
+
+// countWords counts the turns with words in them.
+func countWords(turns []store.TranscriptTurn) int {
+	n := 0
+	for _, t := range turns {
+		if hasWords(t) {
+			n++
+		}
+	}
+	return n
 }
 
 // hasWords: the turn has words to show. A turn that ran no model has them
@@ -121,27 +123,8 @@ func hasWords(t store.TranscriptTurn) bool {
 	return strings.TrimSpace(t.Prompt) != "" || strings.TrimSpace(t.Reply) != ""
 }
 
-// transcriptNotes keeps delivered messages in the order the model saw them.
-func transcriptNotes(notes []string, cut bool) string {
-	var b strings.Builder
-	const omitted = "[Some delivered messages are left out: they do not fit.]\n\n"
-	for _, text := range notes {
-		const heading = "Delivered while this turn was working:\n"
-		room := transcriptNotesMax - b.Len() - len(heading) - len(omitted) - 2
-		if len(text) > room {
-			cut = true
-			break
-		}
-		b.WriteString(heading + text + "\n\n")
-	}
-	if cut {
-		b.WriteString(omitted)
-	}
-	return b.String()
-}
-
 // transcriptTurn is one turn of a transcript.
-func transcriptTurn(n int, agent string, t store.TranscriptTurn, notes string) string {
+func transcriptTurn(n int, agent string, t store.TranscriptTurn) string {
 	var b strings.Builder
 	num := strconv.Itoa(n)
 	sender := "the person"
@@ -156,7 +139,7 @@ func transcriptTurn(n int, agent string, t store.TranscriptTurn, notes string) s
 	}
 	b.WriteString("--- Turn " + num + ", " + sender + " to " + agent + " ---\n")
 	b.WriteString(cutTo(strings.TrimSpace(t.Prompt), transcriptPromptMax, t.PromptCut))
-	b.WriteString("\n\n" + notes + "--- Turn " + num + ", " + agent + " replied ---\n")
+	b.WriteString("\n\n--- Turn " + num + ", " + agent + " replied ---\n")
 	if r := strings.TrimSpace(t.Reply); r != "" {
 		b.WriteString(cutTo(r, transcriptReplyMax, t.ReplyCut))
 	} else {
