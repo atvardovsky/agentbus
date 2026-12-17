@@ -205,8 +205,9 @@ var constraints = map[string]func(*openapi3.Schema){
 
 	// AgentRequest (PUT) and NewAgent (POST) share the same field rules
 	// (registered once in init below); only mode differs.
-	"SavedAgent.mode": modeEnum,
-	"AgentRequest":    closed,
+	"SavedAgent.mode":    modeEnum,
+	"SavedAgent.harness": nameAgentHarnesses,
+	"AgentRequest":       closed,
 	"AgentRequest.mode": func(s *openapi3.Schema) {
 		s.Type = &openapi3.Types{"string", "null"}
 		s.Enum = []any{"", settings.ModeDirect, settings.ModeCopy, settings.ModeSandbox, nil}
@@ -240,7 +241,7 @@ func modeEnum(s *openapi3.Schema) {
 func init() {
 	shared := map[string]func(*openapi3.Schema){
 		"name":    func(s *openapi3.Schema) { minLength(1)(s); maxLength(agents.MaxName)(s) },
-		"harness": func(s *openapi3.Schema) { s.Enum = harnessEnum() },
+		"harness": func(s *openapi3.Schema) { s.Enum = harnessEnum(); nameAgentHarnesses(s) },
 		"access":  func(s *openapi3.Schema) { s.Enum = accessEnum() },
 		"model":   pattern(runModel.String()),
 		"key_env": pattern(agents.KeyEnvShape()),
@@ -510,7 +511,11 @@ func (c *components) kindSchemas() error {
 // describe builds the description as a document.
 // describe is the description of the client API, or with runner of the
 // runner protocol: the routes that check their own token.
-func describe(runner bool) (*openapi3.T, error) {
+func describe(runner bool) (*openapi3.T, error) { return describeRoutes(routes, runner) }
+
+// describeRoutes is describe over the route table table, which a test hands
+// in to change a route without changing the package's.
+func describeRoutes(table []route, runner bool) (*openapi3.T, error) {
 	c := &components{schemas: openapi3.Schemas{}, types: map[string]reflect.Type{}}
 	if !runner {
 		if _, err := c.ref(event.Event{}); err != nil {
@@ -543,7 +548,7 @@ func describe(runner bool) (*openapi3.T, error) {
 	// described once, in components.responses, and each operation points at
 	// it: the 403 alone is on almost every route.
 	uses := map[string]int{}
-	for _, rt := range routes {
+	for _, rt := range table {
 		if rt.self != runner {
 			continue
 		}
@@ -589,7 +594,7 @@ func describe(runner bool) (*openapi3.T, error) {
 		doc.Tags = append(doc.Tags, &openapi3.Tag{Name: t.name, Description: t.doc})
 		tagged[t.name] = 0
 	}
-	for _, rt := range routes {
+	for _, rt := range table {
 		if rt.self != runner {
 			continue
 		}
@@ -829,6 +834,13 @@ func harnessEnum() []any {
 		out = append(out, n)
 	}
 	return out
+}
+
+// nameAgentHarnesses ends a harness field's description with the harnesses
+// an agent can be saved on, from the registry's list, so the text cannot fall
+// behind it ("claude or codex" missed agy and opencode).
+func nameAgentHarnesses(s *openapi3.Schema) {
+	s.Description += " An agent can be saved on " + harness.AgentNameList() + "."
 }
 
 // accessEnum is every access an agent may name: subscription, openrouter,

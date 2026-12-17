@@ -128,7 +128,7 @@ var runnerRoutes = []route{
 		idDoc:   "The attempt id, from take. Another shape gets 404.",
 		tag:     "Attempts",
 		summary: "Start an attempt",
-		doc: "Taken to running. cancel in the reply says the job was asked to stop. " +
+		doc: "Taken to running, with a 30-second lease. A start sent again for the same attempt answers the same and renews the lease, as a heartbeat does. cancel in the reply says the job was asked to stop. " +
 			"token is the attempt's turn token, minted by control: its agent's API token and nothing else. " +
 			"stand_in is the agent's model credential in place of its sign-in or key: a runner that holds no secret gives its agent this, and the relay swaps it for the real credential; it is good nowhere else, and not the turn token. Both work while the attempt is current, until the turn's child exits. " +
 			"attempt.own_login true says the turn runs on its tool's own login on the runner's machine: control sends no stand_in, the runner's gateway sends the agent's calls to the vendor and records them, and the runner sends them with the turn's record. Such an attempt gets signin only when the runner's report says the tool is not logged in there, and the runner then refuses the turn with it. " +
@@ -222,9 +222,11 @@ var runnerRoutes = []route{
 			"An event is held by its id, in the turn or as a probe naming it as its run; a model call's event the runner's gateway made is held too when control holds as many events of the same kind and call in the turn as the runner does, since control's relay recorded the call under ids of its own. " +
 			"Each event of a call names that count for the whole turn (of), so a turn sent in several asks is checked against all of it. " +
 			"A call or a reply is held when control keeps that exchange's request or reply. " +
-			"The runner removes a turn from its own store only when control lacks nothing of it. A turn this runner did not run, or one it still runs, gets 403.",
+			"The runner removes a turn from its own store only when control lacks nothing of it. A turn this runner did not run, or one it still runs, gets 403. " +
+			"The reply names how many of the ask's names were checked (checked); the runner takes it as an answer only when that is every name it asked, so a reply that is empty, or not this one, never reads as nothing lacking. " +
+			"The check stops when the runner closes the request, and answers 503.",
 		body:    jobs.HeldAsk{},
-		replies: []reply{ok(200, store.Lacking{}, "What control lacks; nothing when it holds all of it."), badRequest, fail(403, "Not an ended turn of this runner."), noRunnerToken, storeFailed},
+		replies: []reply{ok(200, store.Lacking{}, "What control lacks; nothing when it holds all of it."), badRequest, fail(403, "Not an ended turn of this runner."), noRunnerToken, fail(http.StatusServiceUnavailable, "The runner closed the request: the check stopped."), storeFailed},
 		self:    true, serve: jobsRoute},
 	{method: "POST", path: "/api/v0/runner/blobs", op: "missingBlobs",
 		tag:     "Blobs",

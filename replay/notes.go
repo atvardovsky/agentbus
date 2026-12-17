@@ -55,6 +55,11 @@ type Notes interface {
 	ReturnNotes(session, turn string, notes []event.Added)
 	// GaveNotes says a call that carried these notes was accepted (a 2xx).
 	GaveNotes(session, turn string, notes []event.Added)
+	// Refused says the turn's agent read a refusal of the system
+	// (refusals.go), before the call takes its notes. It answers whether a
+	// note now waits for the turn because of it: the turn's wall's hint, at
+	// most once a turn.
+	Refused(session, turn string) bool
 }
 
 // SetNotes sets where the turns' notes come from. Call it before serving.
@@ -85,12 +90,12 @@ func (r *Replayer) withNotes(session, turn string, data []byte) noteCall {
 		return nc
 	}
 	req, ok := r.parse(data, ti.prompt)
-	if !ok {
+	if !ok || req.side() {
 		return nc
 	}
 	fresh := req.fresh
 	main, known, err := r.mainIdentity(session, ti, req.id, fresh)
-	if err != nil || !isMain(req.id, main, known) {
+	if err != nil || !isMain(req, main, known) {
 		return nc
 	}
 	// A request neither fresh nor compacted is in a layout the gateway does
@@ -103,7 +108,16 @@ func (r *Replayer) withNotes(session, turn string, data []byte) noteCall {
 		return nc
 	}
 	if placeable {
+		// A refusal the agent read since it last spoke brings its wall's
+		// hint on this call (refusals.go); so does one in a note this call
+		// takes, a command's result sent while the turn ran.
+		if readRefusal(r.f, req.msgs) {
+			r.notes.Refused(session, turn)
+		}
 		nc.taken = r.notes.TakeNotes(session, turn)
+		if notesRefusal(nc.taken) && r.notes.Refused(session, turn) {
+			nc.taken = append(nc.taken, r.notes.TakeNotes(session, turn)...)
+		}
 	}
 	if len(given) == 0 && len(nc.taken) == 0 {
 		return nc
